@@ -187,7 +187,7 @@ void CommentHotkeyModule::onFrame() {
         if (m_pendingComments.empty()) return;
         pending.swap(m_pendingComments);
     }
-    for (const auto& text : pending) sendTextPacket(text);
+    for (const auto& text : pending) sendChatMessage(text);
 }
 
 void CommentHotkeyModule::queueComment(const std::string& text) {
@@ -479,7 +479,95 @@ void CommentHotkeyModule::saveConfig(nlohmann::json& j) {
     }
 }
 
-void CommentHotkeyModule::sendTextPacket(const std::string& text) {
+namespace {
+
+// TextPacket is the pre-1.26.70 chat path. ChatPacket (id 361) replaced it for
+// player chat once Mojang Managed Chat was introduced, and a 1.26.70 server
+// closes the connection when a modern client sends chat through the old
+// packet instead of dropping the message.
+constexpr int kTextPacketId = 9;
+constexpr int kChatPacketId = 361;
+
+// Splits "1.26.70" (or "v1.26.70.03") into its first three numeric groups.
+bool parseVersion(const std::string& version, int (&parts)[3]) {
+    std::size_t i = 0;
+    for (int part = 0; part < 3; ++part) {
+        while (i < version.size() && (version[i] < '0' || version[i] > '9')) ++i;
+        if (i >= version.size()) return false;
+        int value = 0;
+        while (i < version.size() && version[i] >= '0' && version[i] <= '9') {
+            value = value * 10 + (version[i] - '0');
+            ++i;
+        }
+        parts[part] = value;
+    }
+    return true;
+}
+
+bool versionAtLeast(int major, int minor, int patch) {
+    int parts[3] = {0, 0, 0};
+    if (!parseVersion(bettertools::core::gamehooks::gameVersion(), parts)) return false;
+    if (parts[0] != major) return parts[0] > major;
+    if (parts[1] != minor) return parts[1] > minor;
+    return parts[2] >= patch;
+}
+
+// ChatPacket payload handling. The layout lives in
+// bettertools::sdk::offsets::ChatPacketPayload; it is validated at runtime
+// because a wrong guess would otherwise be written straight into the packet.
+namespace ChatOffsets = bettertools::sdk::offsets::ChatPacketPayload;
+
+bool isDefaultString(const unsigned char* bytes) {
+    for (std::size_t i = 0; i < ChatOffsets::OnlineStringSize; ++i) {
+        if (bytes[i] != 0) return false;
+    }
+    return true;
+}
+
+bool isZeroed(const unsigned char* bytes, std::size_t size) {
+    for (std::size_t i = 0; i < size; ++i) {
+        if (bytes[i] != 0) return false;
+    }
+    return true;
+}
+
+// Fills an unsigned ChatPacket. Returns false (and leaves the packet untouched)
+// when the memory does not look like a freshly created ChatPacket, so a build
+// with a different layout falls back to the legacy packet instead of corrupting
+// memory.
+bool fillChatPacket(void* packet, const std::string& author, const std::string& text) {
+    auto* base = reinterpret_cast<unsigned char*>(packet) +
+                 bettertools::sdk::offsets::Packet::Size;
+
+    constexpr std::size_t fields[ChatOffsets::SignedChat::FieldCount] = {
+        ChatOffsets::SignedChat::mKeyId,        ChatOffsets::SignedChat::mSenderId,
+        ChatOffsets::SignedChat::mMessageId,    ChatOffsets::SignedChat::mScanText,
+        ChatOffsets::SignedChat::mRedactedText, ChatOffsets::SignedChat::mAuthorName,
+        ChatOffsets::SignedChat::mSignature};
+
+    for (std::size_t offset : fields) {
+        if (!isDefaultString(base + offset)) {
+            logger().warn("CommentHotkey: ChatPacket layout differs at 0x{:X}", offset);
+            return false;
+        }
+    }
+    if (!isZeroed(base + ChatOffsets::mRoomId, ChatOffsets::mRoomIdSize)) {
+        logger().warn("CommentHotkey: ChatPacket room id not empty");
+        return false;
+    }
+
+    // The signing fields (key id, message id, redacted text, signature) stay
+    // empty: 1.26.70 accepts an unsigned message, carrying the sender id, the
+    // scanned text and the author name only.
+    *reinterpret_cast<std::string*>(base + ChatOffsets::SignedChat::mSenderId) = author;
+    *reinterpret_cast<std::string*>(base + ChatOffsets::SignedChat::mScanText) = text;
+    *reinterpret_cast<std::string*>(base + ChatOffsets::SignedChat::mAuthorName) = author;
+    return true;
+}
+
+} // namespace
+
+void CommentHotkeyModule::sendChatMessage(const std::string& text) {
     if (text.empty()) return;
     if (!resolvePacketFunctions()) {
         logger().warn("CommentHotkey: packet functions unavailable");
@@ -501,57 +589,66 @@ void CommentHotkeyModule::sendTextPacket(const std::string& text) {
 
     // Breadcrumbs: the tombstone tells us where it crashed; the last line here
     // tells us which step that was.
-    logger().debug("CommentHotkey: sending {} byte(s), client={} player={}",
-                   text.size(), client, player);
-    std::shared_ptr<void> packet = g_createPacket(9); // TextPacket
-    if (!packet) {
-        logger().error("CommentHotkey: TextPacket allocation failed");
-        return;
-    }
+    logger().debug("CommentHotkey: sending {} byte(s), client={} player={}, game='{}'",
+                   text.size(), client, player,
+                   bettertools::core::gamehooks::gameVersion());
 
-    void* raw = packet.get();
-    logger().debug("CommentHotkey: packet built at {}", raw);
-    const std::uintptr_t payload = reinterpret_cast<std::uintptr_t>(raw) +
-                                   bettertools::sdk::offsets::Packet::Size;
-
-    namespace TextPacketPayload = bettertools::sdk::offsets::TextPacketPayload;
-
-    // Diagnostic: what the factory created before any field is touched.
-    logger().debug("CommentHotkey: factory variant={} message={} byte(s)",
-                   *reinterpret_cast<const std::uint32_t*>(
-                       payload + TextPacketPayload::mVariantIndex),
-                   reinterpret_cast<const std::string*>(
-                       payload + TextPacketPayload::MessageOnly::mMessage)->size());
-
-    // The factory builds a raw (MessageOnly) text packet, so its message
-    // string is live at the union offset. Destroy it before switching the
-    // packet to the AuthorAndMessage variant and constructing the two strings
-    // that variant owns; the packet destructor then tears down variant 1.
-    // This mirrors the packet construction used by the chat-sending modules.
-    reinterpret_cast<std::string*>(
-        payload + TextPacketPayload::MessageOnly::mMessage)->~basic_string();
-
-    *reinterpret_cast<std::uint32_t*>(payload + TextPacketPayload::mVariantIndex) = 1;
-    // TextPacketType::Chat, with the sender name filled in like the vanilla
-    // client does.
     const std::string author = playerName(player);
-    *reinterpret_cast<std::uint8_t*>(payload + TextPacketPayload::AuthorAndMessage::mType) = 1;
-    new (reinterpret_cast<void*>(payload + TextPacketPayload::AuthorAndMessage::mAuthor))
-        std::string(author);
-    new (reinterpret_cast<void*>(payload + TextPacketPayload::AuthorAndMessage::mMessage))
-        std::string(text);
-
-    logger().debug("CommentHotkey: built type={} author='{}' message='{}' game='{}'",
-                   static_cast<int>(*reinterpret_cast<const std::uint8_t*>(
-                       payload + TextPacketPayload::AuthorAndMessage::mType)),
-                   author, text, bettertools::core::gamehooks::gameVersion());
 
     void* sender = g_getPacketSender(client);
     if (!sender) {
         logger().warn("CommentHotkey: no packet sender, send skipped");
         return;
     }
-    logger().debug("CommentHotkey: dispatching to {}", sender);
+
+    // 1.26.70+ routes player chat through ChatPacket. Build the signed-chat
+    // block unsigned, exactly like a client that cannot reach the chat service.
+    if (versionAtLeast(1, 26, 70)) {
+        std::shared_ptr<void> chat = g_createPacket(kChatPacketId);
+        if (chat && fillChatPacket(chat.get(), author, text)) {
+            logger().debug(
+                "CommentHotkey: ChatPacket(361) author='{}' message='{}' game='{}'",
+                author, text, bettertools::core::gamehooks::gameVersion());
+            g_sendToServer(sender, chat.get());
+            logger().debug("CommentHotkey: ChatPacket send returned");
+            return;
+        }
+        logger().warn("CommentHotkey: ChatPacket unavailable, using TextPacket");
+    }
+
+    // Legacy path (pre-1.26.70, or when the ChatPacket layout did not match).
+    std::shared_ptr<void> packet = g_createPacket(kTextPacketId);
+    if (!packet) {
+        logger().error("CommentHotkey: TextPacket allocation failed");
+        return;
+    }
+
+    void* raw = packet.get();
+    const std::uintptr_t payload = reinterpret_cast<std::uintptr_t>(raw) +
+                                   bettertools::sdk::offsets::Packet::Size;
+
+    namespace TextPacketPayload = bettertools::sdk::offsets::TextPacketPayload;
+
+    // The factory builds a raw (MessageOnly) text packet, so its message
+    // string is live at the union offset. Destroy it before switching the
+    // packet to the AuthorAndMessage variant and constructing the two strings
+    // that variant owns; the packet destructor then tears down variant 1.
+    reinterpret_cast<std::string*>(
+        payload + TextPacketPayload::MessageOnly::mMessage)->~basic_string();
+
+    *reinterpret_cast<std::uint32_t*>(payload + TextPacketPayload::mVariantIndex) = 1;
+    // TextPacketType::Chat, with the sender name filled in like the vanilla
+    // client does.
+    *reinterpret_cast<std::uint8_t*>(payload + TextPacketPayload::AuthorAndMessage::mType) = 1;
+    new (reinterpret_cast<void*>(payload + TextPacketPayload::AuthorAndMessage::mAuthor))
+        std::string(author);
+    new (reinterpret_cast<void*>(payload + TextPacketPayload::AuthorAndMessage::mMessage))
+        std::string(text);
+
+    logger().debug(
+        "CommentHotkey: TextPacket(9) author='{}' message='{}' game='{}'",
+        author, text, bettertools::core::gamehooks::gameVersion());
+
     g_sendToServer(sender, raw);
-    logger().debug("CommentHotkey: send returned");
+    logger().debug("CommentHotkey: TextPacket send returned");
 }

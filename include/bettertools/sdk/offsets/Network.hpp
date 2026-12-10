@@ -53,6 +53,32 @@ inline constexpr std::size_t mMessage = 0x68;
 }
 }
 
+// ChatPacket (id 361) was added in 1.26.70 for player chat routed through
+// Mojang Managed Chat. Its payload is the SignedChat block followed by the
+// optional room id and the optional formatting block.
+//
+// Every field of SignedChat is a libc++ std::string (24 bytes) and the group is
+// stored in wire order. The layout is verified at runtime before it is written:
+// the packet factory returns a fresh, default-constructed packet, so a build
+// whose layout differs shows up as a non-empty field instead of silent memory
+// corruption.
+namespace ChatPacketPayload {
+inline constexpr std::size_t OnlineStringSize = 24;
+namespace SignedChat {
+inline constexpr std::size_t mKeyId = 0x00;
+inline constexpr std::size_t mSenderId = 0x18;
+inline constexpr std::size_t mMessageId = 0x30;
+inline constexpr std::size_t mScanText = 0x48;
+inline constexpr std::size_t mRedactedText = 0x60;
+inline constexpr std::size_t mAuthorName = 0x78;
+inline constexpr std::size_t mSignature = 0x90;
+inline constexpr std::size_t FieldCount = 7;
+}
+inline constexpr std::size_t mRoomId = 0xA8;      // optional<std::string>
+inline constexpr std::size_t mRoomIdSize = 0x20;  // libc++ optional<std::string>
+inline constexpr std::size_t mFormatting = 0xC8;  // optional<ChatFormatting>
+}
+
 namespace CommandRequestPacketPayload {
 inline constexpr std::size_t mCommand = 0;
 inline constexpr std::size_t mOrigin = 24;

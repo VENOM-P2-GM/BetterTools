@@ -25,6 +25,14 @@
 // therefore queued and drained from onFrame() instead of touching the network
 // stack directly from the click handler.
 //
+// Chat transport: 1.26.70 moved player chat to ChatPacket (id 361, Mojang
+// Managed Chat) and a modern server closes the connection when chat arrives as
+// a legacy TextPacket. The module therefore sends an unsigned ChatPacket on
+// 1.26.70+ (same shape a client uses when the chat service is unreachable) and
+// keeps TextPacket for older builds. The ChatPacket layout is validated before
+// it is written; on any mismatch the module falls back to TextPacket instead of
+// writing into an unknown structure.
+//
 // Config keys (written by saveConfig, read by loadConfig):
 //   cooldownTime       minimum delay between keyboard-triggered comments (ms)
 //   m_buttonScale      uniform multiplier applied to every button
@@ -77,7 +85,9 @@ private:
     void syncOverlayButtons();
     void unregisterOverlayButtons();
 
-    static void sendTextPacket(const std::string& text);
+    // Sends one comment as chat. chat must run on the game thread: it touches
+    // the packet factory and the network stack.
+    static void sendChatMessage(const std::string& text);
 
     // Guarded by m_mutex: the menu callback that edits comments can run on a
     // different thread than the game's key hook.
