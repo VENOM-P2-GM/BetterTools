@@ -65,8 +65,7 @@ static void onModuleConfigChanged(std::string_view module_id, std::string_view k
         j[safeKey] = safeValue;
     }
     mod->loadConfig(j);
-    if (module_id == "bettertools.CommentKey" ||
-        module_id == "bettertools.Command Hotkey") {
+    if (module_id == "bettertools.Command Hotkey") {
         bettertools::launcher::refreshExternalButtonsForModule(module_id);
     }
     bettertools::config::ConfigManager::get().save();
