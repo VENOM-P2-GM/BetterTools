@@ -335,10 +335,10 @@ def find_so():
 def run():
     global BLOB, SECTIONS, ORDER, SO_PATH
     global_stdout = sys.stdout
-    report = Tee(REPORT_PATH)
-    sys.stdout = report
+    mirror = Tee(REPORT_PATH)
+    sys.stdout = mirror
     print("chat_re %s" % VERSION)
-    print("report file: %s" % report.path)
+    print("report file: %s" % mirror.path)
     print("drive root %s" % DRIVE_ROOT)
 
     SO_PATH = find_so()
