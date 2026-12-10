@@ -2,6 +2,7 @@
 #include <bettertools/Version.hpp>
 #include "modules/ModuleRegistry.hpp"
 #include "modules/player/timechanger.hpp"
+#include "modules/hud/crosshair.hpp"
 #include <bettertools/events/EventBus.hpp>
 #include <bettertools/sdk/Offsets.hpp>
 #include <bettertools/memory/Signatures.hpp>
@@ -31,7 +32,9 @@ static HudCursorRender_t s_origCursorRender = nullptr;
 static void s_cursorRenderHook(void* _this, void* a1, void* a2, void* a3) {
     if (g_debugMod) {
         g_debugMod->m_clientInstance = a2;
-        if (g_debugMod->enabled && g_debugMod->m_showCrosshair) return;
+        const bool customCrosshair = g_crosshairMod && g_crosshairMod->enabled &&
+                                     g_crosshairMod->customStyleActive();
+        if (g_debugMod->enabled && g_debugMod->m_showCrosshair && !customCrosshair) return;
     }
     if (s_origCursorRender) s_origCursorRender(_this, a1, a2, a3);
 }
