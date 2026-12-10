@@ -8,7 +8,7 @@
 #include <string>
 #include <thread>
 
-namespace bedrocktools::config {
+namespace bettertools::config {
 
 class ConfigManager {
 public:

@@ -1,10 +1,10 @@
 #include "chunkborder.hpp"
-#include <bedrocktools/memory/Signatures.hpp>
+#include <bettertools/memory/Signatures.hpp>
 #include "core/WorldRenderPass.hpp"
 #include "core/RenderState.hpp"
-#include <bedrocktools/sdk/Memory.hpp>
-#include <bedrocktools/events/EventBus.hpp>
-#include <bedrocktools/sdk/Offsets.hpp>
+#include <bettertools/sdk/Memory.hpp>
+#include <bettertools/events/EventBus.hpp>
+#include <bettertools/sdk/Offsets.hpp>
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -23,13 +23,13 @@ static MeshHelpers_renderMeshImmediately_t s_renderMesh = nullptr;
 
 
 
-static bedrocktools::sdk::Vec3 g_playerPos = {0.f, 0.f, 0.f};
+static bettertools::sdk::Vec3 g_playerPos = {0.f, 0.f, 0.f};
 
 static void s_chunkBorderTickCallback(void* _this) {
     if (!g_chunkBorderMod || !g_chunkBorderMod->enabled) return;
-    uintptr_t svc = *(uintptr_t*)((uintptr_t)_this + bedrocktools::sdk::offsets::Actor::mStateVectorComponent);
+    uintptr_t svc = *(uintptr_t*)((uintptr_t)_this + bettertools::sdk::offsets::Actor::mStateVectorComponent);
     if (svc != 0) {
-        g_playerPos = *(bedrocktools::sdk::Vec3*)svc;
+        g_playerPos = *(bettertools::sdk::Vec3*)svc;
     }
 }
 
@@ -38,21 +38,21 @@ static void renderWorldOverlay(void* _this, void* screenContext) {
     if (!s_tessBegin || !s_tessColor || !s_tessVertex || !s_renderMesh) return;
     if (!screenContext || (uintptr_t)screenContext < 0x1000) return;
 
-    uintptr_t tessellatorPtr = *(uintptr_t*)((uintptr_t)screenContext + bedrocktools::sdk::offsets::ScreenContext::mTessellator);
+    uintptr_t tessellatorPtr = *(uintptr_t*)((uintptr_t)screenContext + bettertools::sdk::offsets::ScreenContext::mTessellator);
     if (!tessellatorPtr || tessellatorPtr < 0x1000) return;
     void* tessellator = (void*)tessellatorPtr;
 
-    uintptr_t lrpPtr = *(uintptr_t*)((uintptr_t)_this + bedrocktools::sdk::offsets::LevelRenderer::mLevelRendererPlayer);
+    uintptr_t lrpPtr = *(uintptr_t*)((uintptr_t)_this + bettertools::sdk::offsets::LevelRenderer::mLevelRendererPlayer);
     if (!lrpPtr || lrpPtr < 0x1000) return;
 
-    float camX = *(float*)(lrpPtr + bedrocktools::sdk::offsets::LevelRendererPlayer::mCamPos);
-    float camY = *(float*)(lrpPtr + bedrocktools::sdk::offsets::LevelRendererPlayer::mCamPos + 4);
-    float camZ = *(float*)(lrpPtr + bedrocktools::sdk::offsets::LevelRendererPlayer::mCamPos + 8);
+    float camX = *(float*)(lrpPtr + bettertools::sdk::offsets::LevelRendererPlayer::mCamPos);
+    float camY = *(float*)(lrpPtr + bettertools::sdk::offsets::LevelRendererPlayer::mCamPos + 4);
+    float camZ = *(float*)(lrpPtr + bettertools::sdk::offsets::LevelRendererPlayer::mCamPos + 8);
 
-    auto* matInner = bedrocktools::core::selectionBoxMaterial(reinterpret_cast<void*>(lrpPtr));
+    auto* matInner = bettertools::core::selectionBoxMaterial(reinterpret_cast<void*>(lrpPtr));
     if (!matInner) return;
 
-    bedrocktools::core::ScopedShaderColor shaderColor(screenContext);
+    bettertools::core::ScopedShaderColor shaderColor(screenContext);
     if (!shaderColor) return;
 
     constexpr float bottom = -64.0f;
@@ -116,7 +116,7 @@ static void renderWorldOverlay(void* _this, void* screenContext) {
         }
     }
 
-    alignas(8) char renderData[bedrocktools::sdk::offsets::OverlayMesh::RenderMeshDataSize]{};
+    alignas(8) char renderData[bettertools::sdk::offsets::OverlayMesh::RenderMeshDataSize]{};
     s_renderMesh(screenContext, tessellator, matInner, renderData);
 }
 
@@ -138,25 +138,25 @@ ChunkBorderModule::~ChunkBorderModule() {
 }
 
 void ChunkBorderModule::onInit() {
-    uintptr_t tb = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::TessellatorBegin);
+    uintptr_t tb = bettertools::memory::resolve(bettertools::memory::SignatureId::TessellatorBegin);
     if (tb) s_tessBegin = (Tessellator_begin_t)tb;
 
-    uintptr_t tc = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::TessellatorColor);
+    uintptr_t tc = bettertools::memory::resolve(bettertools::memory::SignatureId::TessellatorColor);
     if (tc) s_tessColor = (Tessellator_color_t)tc;
 
-    uintptr_t tv = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::TessellatorVertex);
+    uintptr_t tv = bettertools::memory::resolve(bettertools::memory::SignatureId::TessellatorVertex);
     if (tv) s_tessVertex = (Tessellator_vertex_t)tv;
 
-    uintptr_t rm = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MeshHelpersRenderMeshImmediately2);
+    uintptr_t rm = bettertools::memory::resolve(bettertools::memory::SignatureId::MeshHelpersRenderMeshImmediately2);
     if (rm) {
         s_renderMesh = (MeshHelpers_renderMeshImmediately_t)rm;
     }
 
-    bedrocktools::events::bus().subscribe<bedrocktools::events::LocalPlayerTickEvent>([](auto& event) { s_chunkBorderTickCallback(event.player); });
+    bettertools::events::bus().subscribe<bettertools::events::LocalPlayerTickEvent>([](auto& event) { s_chunkBorderTickCallback(event.player); });
 }
 
 void ChunkBorderModule::onEnable() {
-    bedrocktools::core::worldrender::subscribe(bedrocktools::core::worldrender::Phase::After, renderWorldOverlay);
+    bettertools::core::worldrender::subscribe(bettertools::core::worldrender::Phase::After, renderWorldOverlay);
 }
 
 void ChunkBorderModule::onDisable() {

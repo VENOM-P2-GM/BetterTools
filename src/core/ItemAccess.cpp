@@ -1,11 +1,11 @@
 #include "ItemAccess.hpp"
 
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/sdk/Memory.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/Memory.hpp>
 
 #include <array>
 
-namespace bedrocktools::core {
+namespace bettertools::core {
 
 short itemStackMaxDamage(const void* stack) {
     const auto address = memory::resolve(memory::SignatureId::ItemGetMaxDamage);

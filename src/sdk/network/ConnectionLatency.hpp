@@ -1,6 +1,6 @@
 #pragma once
 
-namespace bedrocktools::sdk::connectionLatency {
+namespace bettertools::sdk::connectionLatency {
 
 void initialize();
 void setSampling(bool enabled);

@@ -1,9 +1,9 @@
 #pragma once
 
-#include <bedrocktools/sdk/client/ClientInstance.hpp>
+#include <bettertools/sdk/client/ClientInstance.hpp>
 #include <chrono>
 
-namespace bedrocktools::core::terrain {
+namespace bettertools::core::terrain {
 
 struct Build {
     sdk::RenderChunkBuilder* builder;

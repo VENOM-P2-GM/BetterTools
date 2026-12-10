@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Module.hpp"
-#include <bedrocktools/sdk/Types.hpp>
+#include <bettertools/sdk/Types.hpp>
 #include <string>
 #include <chrono>
 
@@ -20,7 +20,7 @@ public:
     void saveConfig(nlohmann::json& j)       override;
     
     void updateFrameTiming(std::chrono::steady_clock::time_point now);
-    void updateData(float yaw, float pitch, const bedrocktools::sdk::Vec3& pos);
+    void updateData(float yaw, float pitch, const bettertools::sdk::Vec3& pos);
 
     void* m_level = nullptr;
     bool  m_levelInitHooked = false;
@@ -30,7 +30,7 @@ public:
     bool  m_worldTimeValid = false;
 
 public:
-    bedrocktools::sdk::Vec3  m_lastPos = {0.f, 0.f, 0.f};
+    bettertools::sdk::Vec3  m_lastPos = {0.f, 0.f, 0.f};
     bool  m_firstTick = true;
     float m_speed = 0.f;
     float m_frameTimeMs = 0.f;
@@ -42,8 +42,8 @@ public:
 
     float m_yaw = 0.f;
     float m_pitch = 0.f;
-    bedrocktools::sdk::Vec3  m_pos = {0.f, 0.f, 0.f};
-    bedrocktools::sdk::Vec3  m_velocity = {0.f, 0.f, 0.f};
+    bettertools::sdk::Vec3  m_pos = {0.f, 0.f, 0.f};
+    bettertools::sdk::Vec3  m_velocity = {0.f, 0.f, 0.f};
     float hudPosX = 50.f;
     float hudPosY = 50.f;
     bool isHudModule = true;

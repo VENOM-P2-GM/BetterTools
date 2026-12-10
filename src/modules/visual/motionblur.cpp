@@ -2,9 +2,9 @@
 #include "core/GameHooks.hpp"
 #include "core/memory/Hooks.hpp"
 #include "modules/ModuleRegistry.hpp"
-#include <bedrocktools/events/EventBus.hpp>
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/sdk/Offsets.hpp>
+#include <bettertools/events/EventBus.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/Offsets.hpp>
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <android/log.h>
@@ -37,7 +37,7 @@ void (*cameraOriginal)(void*, void*, void*) = nullptr;
 float (*fovOriginal)(void*, float, int) = nullptr;
 std::atomic<float> worldFov{70.0f};
 thread_local bool processing = false;
-std::vector<bedrocktools::hooks::Handle> hooks;
+std::vector<bettertools::hooks::Handle> hooks;
 
 struct GlState {
     GLint drawFramebuffer = 0;
@@ -190,7 +190,7 @@ GLuint compile(GLenum type, const char* source) {
     if (success == GL_TRUE) return shader;
     std::array<char, 1024> message{};
     glGetShaderInfoLog(shader, message.size(), nullptr, message.data());
-    __android_log_print(ANDROID_LOG_WARN, "BedrockTools", "Motion blur shader: %s", message.data());
+    __android_log_print(ANDROID_LOG_WARN, "BetterTools", "Motion blur shader: %s", message.data());
     glDeleteShader(shader);
     return 0;
 }
@@ -214,7 +214,7 @@ GLuint program(const char* fragmentSource) {
     if (success == GL_TRUE) return value;
     std::array<char, 1024> message{};
     glGetProgramInfoLog(value, message.size(), nullptr, message.data());
-    __android_log_print(ANDROID_LOG_WARN, "BedrockTools", "Motion blur program: %s", message.data());
+    __android_log_print(ANDROID_LOG_WARN, "BetterTools", "Motion blur program: %s", message.data());
     glDeleteProgram(value);
     return 0;
 }
@@ -271,7 +271,7 @@ float fovHook(void* self, float delta, int variable) {
 
 void hookAddress(std::uintptr_t target, void* detour, void** original) {
     if (!target) return;
-    auto handle = bedrocktools::hooks::install(reinterpret_cast<void*>(target), detour, original);
+    auto handle = bettertools::hooks::install(reinterpret_cast<void*>(target), detour, original);
     if (handle) hooks.push_back(handle);
 }
 
@@ -485,28 +485,28 @@ MotionBlurModule::MotionBlurModule()
 
 MotionBlurModule::~MotionBlurModule() {
     onDisable();
-    for (auto handle : hooks) bedrocktools::hooks::remove(handle);
+    for (auto handle : hooks) bettertools::hooks::remove(handle);
     hooks.clear();
     if (instance == this) instance = nullptr;
 }
 
 void MotionBlurModule::onInit() {
-    using bedrocktools::memory::SignatureId;
-    hookAddress(bedrocktools::memory::resolve(SignatureId::RenderLevel), reinterpret_cast<void*>(renderLevelHook), reinterpret_cast<void**>(&renderLevelOriginal));
-    hookAddress(bedrocktools::memory::resolve(SignatureId::UpdatePlayerFromCamera), reinterpret_cast<void*>(cameraHook), reinterpret_cast<void**>(&cameraOriginal));
-    hookAddress(bedrocktools::memory::resolve(SignatureId::GetFov), reinterpret_cast<void*>(fovHook), reinterpret_cast<void**>(&fovOriginal));
-    void* library = bedrocktools::hooks::openLibrary("libGLESv2.so");
+    using bettertools::memory::SignatureId;
+    hookAddress(bettertools::memory::resolve(SignatureId::RenderLevel), reinterpret_cast<void*>(renderLevelHook), reinterpret_cast<void**>(&renderLevelOriginal));
+    hookAddress(bettertools::memory::resolve(SignatureId::UpdatePlayerFromCamera), reinterpret_cast<void*>(cameraHook), reinterpret_cast<void**>(&cameraOriginal));
+    hookAddress(bettertools::memory::resolve(SignatureId::GetFov), reinterpret_cast<void*>(fovHook), reinterpret_cast<void**>(&fovOriginal));
+    void* library = bettertools::hooks::openLibrary("libGLESv2.so");
     if (library) {
-        hookAddress(bedrocktools::hooks::symbol(library, "glClear"), reinterpret_cast<void*>(clearHook), reinterpret_cast<void**>(&clearOriginal));
-        hookAddress(bedrocktools::hooks::symbol(library, "glClearBufferfv"), reinterpret_cast<void*>(clearBufferFvHook), reinterpret_cast<void**>(&clearBufferFvOriginal));
-        hookAddress(bedrocktools::hooks::symbol(library, "glClearBufferfi"), reinterpret_cast<void*>(clearBufferFiHook), reinterpret_cast<void**>(&clearBufferFiOriginal));
-        bedrocktools::hooks::closeLibrary(library);
+        hookAddress(bettertools::hooks::symbol(library, "glClear"), reinterpret_cast<void*>(clearHook), reinterpret_cast<void**>(&clearOriginal));
+        hookAddress(bettertools::hooks::symbol(library, "glClearBufferfv"), reinterpret_cast<void*>(clearBufferFvHook), reinterpret_cast<void**>(&clearBufferFvOriginal));
+        hookAddress(bettertools::hooks::symbol(library, "glClearBufferfi"), reinterpret_cast<void*>(clearBufferFiHook), reinterpret_cast<void**>(&clearBufferFiOriginal));
+        bettertools::hooks::closeLibrary(library);
     }
-    bedrocktools::events::bus().subscribe<bedrocktools::events::ClientInstanceUpdateEvent>([this](auto& event) {
+    bettertools::events::bus().subscribe<bettertools::events::ClientInstanceUpdateEvent>([this](auto& event) {
         void* client = event.clientInstance;
         void* player = nullptr;
         if (client) {
-            const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ClientInstanceGetLocalPlayer);
+            const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::ClientInstanceGetLocalPlayer);
             if (address) player = reinterpret_cast<void* (*)(void*)>(address)(client);
         }
         m_state->worldActive.store(player != nullptr && !ModuleRegistry::get().keybindBlocked(), std::memory_order_release);
@@ -531,30 +531,30 @@ void MotionBlurCaptureCamera(void* camera, void* player) {
 
 void MotionBlurModule::captureCamera(void* camera, void* player) {
     if (!m_active.load(std::memory_order_acquire) || !camera || !player) return;
-    void* client = bedrocktools::core::gamehooks::clientInstance();
+    void* client = bettertools::core::gamehooks::clientInstance();
     if (!client) return;
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ClientInstanceGetLocalPlayer);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::ClientInstanceGetLocalPlayer);
     if (!address || reinterpret_cast<void* (*)(void*)>(address)(client) != player) return;
     std::array<float, 4> values{};
-    std::memcpy(values.data(), static_cast<std::byte*>(camera) + bedrocktools::sdk::offsets::CameraComponent::mOrientation, sizeof(values));
+    std::memcpy(values.data(), static_cast<std::byte*>(camera) + bettertools::sdk::offsets::CameraComponent::mOrientation, sizeof(values));
     glm::quat orientation(values[3], values[0], values[1], values[2]);
     float length = glm::dot(orientation, orientation);
     if (!std::isfinite(length) || length < 0.5f || length > 1.5f) return;
     std::lock_guard lock(m_state->cameraMutex);
     auto& sample = m_state->camera;
     sample.orientation = glm::normalize(orientation);
-    sample.level = *reinterpret_cast<void**>(static_cast<std::byte*>(player) + bedrocktools::sdk::offsets::Actor::mLevel);
-    sample.dimension = *reinterpret_cast<void**>(static_cast<std::byte*>(player) + bedrocktools::sdk::offsets::Actor::mDimension);
+    sample.level = *reinterpret_cast<void**>(static_cast<std::byte*>(player) + bettertools::sdk::offsets::Actor::mLevel);
+    sample.dimension = *reinterpret_cast<void**>(static_cast<std::byte*>(player) + bettertools::sdk::offsets::Actor::mDimension);
     sample.recorded = Clock::now();
     sample.valid = sample.level != nullptr && sample.dimension != nullptr;
 }
 
 void MotionBlurModule::captureWorld(void* renderer) {
     if (!m_active.load(std::memory_order_acquire) || !renderer) return;
-    auto player = *reinterpret_cast<std::byte**>(static_cast<std::byte*>(renderer) + bedrocktools::sdk::offsets::LevelRenderer::mLevelRendererPlayer);
+    auto player = *reinterpret_cast<std::byte**>(static_cast<std::byte*>(renderer) + bettertools::sdk::offsets::LevelRenderer::mLevelRendererPlayer);
     if (!player) return;
     glm::vec3 position;
-    std::memcpy(glm::value_ptr(position), player + bedrocktools::sdk::offsets::LevelRendererPlayer::mCamPos, sizeof(float) * 3);
+    std::memcpy(glm::value_ptr(position), player + bettertools::sdk::offsets::LevelRendererPlayer::mCamPos, sizeof(float) * 3);
     if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) return;
     std::lock_guard lock(m_state->cameraMutex);
     m_state->camera.position = position;

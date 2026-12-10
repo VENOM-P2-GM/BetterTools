@@ -1,9 +1,9 @@
 #include "NearbyActors.hpp"
 
-#include <bedrocktools/memory/Signatures.hpp>
+#include <bettertools/memory/Signatures.hpp>
 #include <dlfcn.h>
 
-namespace bedrocktools::sdk {
+namespace bettertools::sdk {
 namespace {
 
 std::uintptr_t fetchNearby = 0;

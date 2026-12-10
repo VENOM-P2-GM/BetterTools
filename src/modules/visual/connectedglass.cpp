@@ -2,11 +2,11 @@
 #include "core/TerrainBuild.hpp"
 
 #include "core/memory/Hooks.hpp"
-#include <bedrocktools/sdk/Memory.hpp>
-#include <bedrocktools/sdk/Offsets.hpp>
-#include <bedrocktools/sdk/render/Block.hpp>
-#include <bedrocktools/sdk/render/ChunkMesh.hpp>
-#include <bedrocktools/memory/Signatures.hpp>
+#include <bettertools/sdk/Memory.hpp>
+#include <bettertools/sdk/Offsets.hpp>
+#include <bettertools/sdk/render/Block.hpp>
+#include <bettertools/sdk/render/ChunkMesh.hpp>
+#include <bettertools/memory/Signatures.hpp>
 
 #include <algorithm>
 #include <array>
@@ -21,14 +21,14 @@
 
 namespace {
 
-using bedrocktools::sdk::field;
+using bettertools::sdk::field;
 
 enum class GlassFace : uint8_t { Down = 0, Up, North, South, West, East };
 enum class TextureEdge : uint8_t { U0, U1, V0, V1 };
 enum class GlassShape : uint8_t { None, Block, Pane };
 
-using Vec3Raw = bedrocktools::sdk::Vec3;
-using BlockPosRaw = bedrocktools::sdk::BlockPos;
+using Vec3Raw = bettertools::sdk::Vec3;
+using BlockPosRaw = bettertools::sdk::BlockPos;
 using BlockOffset = BlockPosRaw;
 
 struct GlassInfo {
@@ -47,7 +47,7 @@ struct UvBounds { float u0, v0, u1, v1; };
 
 struct PaneJoin {
     GlassShape shape = GlassShape::None;
-    bedrocktools::sdk::ThinFenceConnections connections;
+    bettertools::sdk::ThinFenceConnections connections;
     bool valid() const { return shape != GlassShape::None; }
 
     bool covers(const Vec3Raw& vertex, const Vec3Raw& origin) const {
@@ -98,13 +98,13 @@ std::atomic_bool g_affectBottomFace{true};
 std::atomic<float> g_borderWidth{2.0f};
 
 struct FaceHook {
-    bedrocktools::hooks::Handle handle = nullptr;
+    bettertools::hooks::Handle handle = nullptr;
     FaceFn original = nullptr;
 };
 FaceHook g_faceHooks[6] = {};
 
-bedrocktools::hooks::Handle g_paneTessHook = nullptr;
-bedrocktools::hooks::Handle g_bgGetTextureHook = nullptr;
+bettertools::hooks::Handle g_paneTessHook = nullptr;
+bettertools::hooks::Handle g_bgGetTextureHook = nullptr;
 
 PaneTessFn g_paneTessOriginal = nullptr;
 BgGetTextureFn g_bgGetTextureOriginal = nullptr;
@@ -115,7 +115,7 @@ TextureUVCopyCtorFn g_textureCopyCtor = nullptr;
 TextureUVDtorFn g_textureDtor = nullptr;
 BlockGraphicsFn g_blockGraphics = nullptr;
 PipelineFn g_pipelineOriginal = nullptr;
-bedrocktools::hooks::Handle g_pipelineHook = nullptr;
+bettertools::hooks::Handle g_pipelineHook = nullptr;
 
 thread_local PaneRenderContext g_paneRc;
 
@@ -155,7 +155,7 @@ GlassInfo classifyGlassName(std::string_view rawName, const void* identity = nul
 
 GlassInfo classifyGlass(const void* block) {
     if (!block) return {};
-    const auto* blockObj = static_cast<const bedrocktools::sdk::Block*>(block);
+    const auto* blockObj = static_cast<const bettertools::sdk::Block*>(block);
     const auto fullName = blockObj->fullNameView();
     if (fullName.empty() || fullName.size() > 256) return {};
     return classifyGlassName(fullName, block);
@@ -277,7 +277,7 @@ PaneJoin paneJoin(void* region, const BlockPosRaw& pos, const GlassInfo& current
     const auto neighbor = classifyGlass(block);
     if (!compatibleGlass(current, neighbor)) return {};
     if (neighbor.shape == GlassShape::Block) return {GlassShape::Block, {}};
-    const auto connections = static_cast<const bedrocktools::sdk::Block*>(block)->thinFenceConnections();
+    const auto connections = static_cast<const bettertools::sdk::Block*>(block)->thinFenceConnections();
     return connections ? PaneJoin{GlassShape::Pane, *connections} : PaneJoin{};
 }
 
@@ -313,16 +313,16 @@ public:
     void* data() { return m_storage.data(); }
 
 private:
-    alignas(bedrocktools::sdk::offsets::TextureUVCoordinateSet::Alignment)
-        std::array<std::byte, bedrocktools::sdk::offsets::TextureUVCoordinateSet::Size> m_storage{};
+    alignas(bettertools::sdk::offsets::TextureUVCoordinateSet::Alignment)
+        std::array<std::byte, bettertools::sdk::offsets::TextureUVCoordinateSet::Size> m_storage{};
     bool m_constructed = false;
 };
 
 void cropTexture(void* texture, const CropEdges& edges) {
-    float& u0 = field<float>(texture, bedrocktools::sdk::offsets::TextureUVCoordinateSet::mU0);
-    float& v0 = field<float>(texture, bedrocktools::sdk::offsets::TextureUVCoordinateSet::mV0);
-    float& u1 = field<float>(texture, bedrocktools::sdk::offsets::TextureUVCoordinateSet::mU1);
-    float& v1 = field<float>(texture, bedrocktools::sdk::offsets::TextureUVCoordinateSet::mV1);
+    float& u0 = field<float>(texture, bettertools::sdk::offsets::TextureUVCoordinateSet::mU0);
+    float& v0 = field<float>(texture, bettertools::sdk::offsets::TextureUVCoordinateSet::mV0);
+    float& u1 = field<float>(texture, bettertools::sdk::offsets::TextureUVCoordinateSet::mU1);
+    float& v1 = field<float>(texture, bettertools::sdk::offsets::TextureUVCoordinateSet::mV1);
 
     const float borderPixels = std::clamp(g_borderWidth.load(std::memory_order_relaxed), 0.0f, 7.5f);
     if (borderPixels <= 0.0f) return;
@@ -338,8 +338,8 @@ void cropTexture(void* texture, const CropEdges& edges) {
 
     field<uint8_t>(
         texture,
-        bedrocktools::sdk::offsets::TextureUVCoordinateSet::mIsotropicFaceData
-            + bedrocktools::sdk::offsets::IsotropicFaceData::mTextureIsotropic
+        bettertools::sdk::offsets::TextureUVCoordinateSet::mIsotropicFaceData
+            + bettertools::sdk::offsets::IsotropicFaceData::mTextureIsotropic
     ) = 0;
 }
 
@@ -348,12 +348,12 @@ public:
     FaceStateGuard(void* tessellator, GlassFace face)
         : m_flip(&field<uint8_t>(
               tessellator,
-              bedrocktools::sdk::offsets::BlockTessellator::mFlipFace
-                  + static_cast<size_t>(face) * bedrocktools::sdk::offsets::FlipFace::ElementSize
+              bettertools::sdk::offsets::BlockTessellator::mFlipFace
+                  + static_cast<size_t>(face) * bettertools::sdk::offsets::FlipFace::ElementSize
           )),
-          m_xFlip(&field<uint8_t>(tessellator, bedrocktools::sdk::offsets::BlockTessellator::mXFlipTexture)),
+          m_xFlip(&field<uint8_t>(tessellator, bettertools::sdk::offsets::BlockTessellator::mXFlipTexture)),
           m_oldFlip(*m_flip), m_oldXFlip(*m_xFlip) {
-        *m_flip = bedrocktools::sdk::offsets::FlipFace::DontRotate;
+        *m_flip = bettertools::sdk::offsets::FlipFace::DontRotate;
         *m_xFlip = 0;
     }
     ~FaceStateGuard() { *m_flip = m_oldFlip; *m_xFlip = m_oldXFlip; }
@@ -382,11 +382,11 @@ void renderFace(
         const GlassInfo current = classifyGlass(block);
         if (!current.valid() || !shapeEnabled(current)) break;
         const void* internalTexture = reinterpret_cast<const void*>(
-            reinterpret_cast<uintptr_t>(tessellator) + bedrocktools::sdk::offsets::BlockTessellator::mInternalTexture
+            reinterpret_cast<uintptr_t>(tessellator) + bettertools::sdk::offsets::BlockTessellator::mInternalTexture
         );
-        if (field<uint8_t>(tessellator, bedrocktools::sdk::offsets::BlockTessellator::mUseInternalTexture) != 0
+        if (field<uint8_t>(tessellator, bettertools::sdk::offsets::BlockTessellator::mUseInternalTexture) != 0
             && inputTexture == internalTexture) break;
-        void* region = field<void*>(tessellator, bedrocktools::sdk::offsets::BlockTessellator::mRegion);
+        void* region = field<void*>(tessellator, bettertools::sdk::offsets::BlockTessellator::mRegion);
         if (!region) break;
         const BlockPosRaw pos = {
             static_cast<int32_t>(std::floor(position->x)),
@@ -415,13 +415,13 @@ void faceHookTrampoline(void* a0, void* a1, const void* a2, const Vec3Raw* a3, c
     renderFace(g_faceHooks[static_cast<size_t>(Face)].original, Face, a0, a1, a2, a3, a4);
 }
 
-constexpr std::array<bedrocktools::memory::SignatureId, 6> kFaceSigIds = {
-    bedrocktools::memory::SignatureId::BlockTessellatorTessellateFaceDown,
-    bedrocktools::memory::SignatureId::BlockTessellatorTessellateFaceUp,
-    bedrocktools::memory::SignatureId::BlockTessellatorTessellateFaceNorth,
-    bedrocktools::memory::SignatureId::BlockTessellatorTessellateFaceSouth,
-    bedrocktools::memory::SignatureId::BlockTessellatorTessellateFaceWest,
-    bedrocktools::memory::SignatureId::BlockTessellatorTessellateFaceEast,
+constexpr std::array<bettertools::memory::SignatureId, 6> kFaceSigIds = {
+    bettertools::memory::SignatureId::BlockTessellatorTessellateFaceDown,
+    bettertools::memory::SignatureId::BlockTessellatorTessellateFaceUp,
+    bettertools::memory::SignatureId::BlockTessellatorTessellateFaceNorth,
+    bettertools::memory::SignatureId::BlockTessellatorTessellateFaceSouth,
+    bettertools::memory::SignatureId::BlockTessellatorTessellateFaceWest,
+    bettertools::memory::SignatureId::BlockTessellatorTessellateFaceEast,
 };
 
 constexpr std::array<FaceFn, 6> kFaceTrampolines = {
@@ -433,7 +433,7 @@ constexpr std::array<FaceFn, 6> kFaceTrampolines = {
     &faceHookTrampoline<GlassFace::East>,
 };
 
-const UvBounds* paneTexture(std::span<const bedrocktools::sdk::Vec2> quad) {
+const UvBounds* paneTexture(std::span<const bettertools::sdk::Vec2> quad) {
     for (auto texture = g_paneRc.textures.rbegin(); texture != g_paneRc.textures.rend(); ++texture) {
         if (!*texture) continue;
         const auto& source = **texture;
@@ -445,7 +445,7 @@ const UvBounds* paneTexture(std::span<const bedrocktools::sdk::Vec2> quad) {
     return nullptr;
 }
 
-void adjustPaneMesh(bedrocktools::sdk::Tessellator& tessellator, std::size_t first) {
+void adjustPaneMesh(bettertools::sdk::Tessellator& tessellator, std::size_t first) {
     if (!g_paneRc.eastWest.any() && !g_paneRc.northSouth.any()
         && !g_paneRc.above.valid() && !g_paneRc.below.valid()) return;
     auto& mesh = tessellator.meshData();
@@ -535,23 +535,23 @@ bool paneTessDetour(void* tess, void* meshtess, const void* block, const BlockPo
     } restore;
     std::size_t first = 0;
     if (intercept) {
-        void* region = field<void*>(tess, bedrocktools::sdk::offsets::BlockTessellator::mRegion);
+        void* region = field<void*>(tess, bettertools::sdk::offsets::BlockTessellator::mRegion);
         g_paneRc = {
             true, *pos,
             paneCropAxis(region, *pos, current, -1, 0, 1, 0),
             paneCropAxis(region, *pos, current, 0, -1, 0, 1),
             paneJoin(region, *pos, current, 1), paneJoin(region, *pos, current, -1), {}, {},
         };
-        const auto* build = bedrocktools::core::terrain::current();
+        const auto* build = bettertools::core::terrain::current();
         if (build && build->builder && build->geometry && build->builder->tessellator() == meshtess) {
             const auto chunk = build->geometry->position();
             g_paneRc.origin = Vec3Raw{static_cast<float>(pos->x - chunk.x), static_cast<float>(pos->y - chunk.y),
                                      static_cast<float>(pos->z - chunk.z)};
         }
-        first = static_cast<bedrocktools::sdk::Tessellator*>(meshtess)->meshData().positions().size();
+        first = static_cast<bettertools::sdk::Tessellator*>(meshtess)->meshData().positions().size();
     }
     const bool result = g_paneTessOriginal(tess, meshtess, block, pos, layer);
-    if (intercept) adjustPaneMesh(*static_cast<bedrocktools::sdk::Tessellator*>(meshtess), first);
+    if (intercept) adjustPaneMesh(*static_cast<bettertools::sdk::Tessellator*>(meshtess), first);
     return result;
 }
 
@@ -563,10 +563,10 @@ const void* bgGetTextureDetour(void* bgThis, const BlockPosRaw* pos, size_t face
     auto& source = g_paneRc.textures[faceIdx == 0 ? 0 : 1];
     if (!source) {
         source = UvBounds{
-            field<float>(result, bedrocktools::sdk::offsets::TextureUVCoordinateSet::mU0),
-            field<float>(result, bedrocktools::sdk::offsets::TextureUVCoordinateSet::mV0),
-            field<float>(result, bedrocktools::sdk::offsets::TextureUVCoordinateSet::mU1),
-            field<float>(result, bedrocktools::sdk::offsets::TextureUVCoordinateSet::mV1),
+            field<float>(result, bettertools::sdk::offsets::TextureUVCoordinateSet::mU0),
+            field<float>(result, bettertools::sdk::offsets::TextureUVCoordinateSet::mV0),
+            field<float>(result, bettertools::sdk::offsets::TextureUVCoordinateSet::mU1),
+            field<float>(result, bettertools::sdk::offsets::TextureUVCoordinateSet::mV1),
         };
     }
     return result;
@@ -574,24 +574,24 @@ const void* bgGetTextureDetour(void* bgThis, const BlockPosRaw* pos, size_t face
 
 bool pipelineDetour(const void* block, bool onlyNew) {
     const bool native = g_pipelineOriginal(block, onlyNew);
-    if (!native || !block || !bedrocktools::core::terrain::current() || !g_enabled.load(std::memory_order_relaxed))
+    if (!native || !block || !bettertools::core::terrain::current() || !g_enabled.load(std::memory_order_relaxed))
         return native;
 
-    const auto name = static_cast<const bedrocktools::sdk::Block*>(block)->fullNameView();
+    const auto name = static_cast<const bettertools::sdk::Block*>(block)->fullNameView();
     if (name.size() > 256 || !name.starts_with("minecraft:")) return native;
     const auto info = classifyGlassName(name, block);
     if (!shapeEnabled(info)) return native;
     const void* graphics = g_blockGraphics(block);
     if (!graphics) return native;
-    const auto shape = field<std::uint32_t>(graphics, bedrocktools::sdk::offsets::BlockGraphics::mBlockShape);
+    const auto shape = field<std::uint32_t>(graphics, bettertools::sdk::offsets::BlockGraphics::mBlockShape);
     return !(shape == 0 || shape == 67 || shape == 93 || shape == 117 || shape == 18 || shape == 87);
 }
 
 template <typename Fn>
-bedrocktools::hooks::Handle installHook(bedrocktools::memory::SignatureId id, void* detour, Fn* original) {
-    const uintptr_t address = bedrocktools::memory::resolve(id);
+bettertools::hooks::Handle installHook(bettertools::memory::SignatureId id, void* detour, Fn* original) {
+    const uintptr_t address = bettertools::memory::resolve(id);
     if (!address) return nullptr;
-    return bedrocktools::hooks::install(reinterpret_cast<void*>(address), detour, reinterpret_cast<void**>(original));
+    return bettertools::hooks::install(reinterpret_cast<void*>(address), detour, reinterpret_cast<void**>(original));
 }
 
 }
@@ -627,14 +627,14 @@ void ConnectedGlassModule::applySettings() {
 void ConnectedGlassModule::installHooks() {
     if (m_hooked) return;
 
-    g_getBlock = reinterpret_cast<BlockSourceGetBlockFn>(bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::BlockSourceGetBlockForTessellation));
-    g_isSolidBlockingBlock = reinterpret_cast<BlockSourceIsSolidBlockingBlockFn>(bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::BlockSourceIsSolidBlockingBlock));
-    g_textureCopyCtor = reinterpret_cast<TextureUVCopyCtorFn>(bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::TextureUVCoordinateSetCopyCtor));
-    g_textureDtor = reinterpret_cast<TextureUVDtorFn>(bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::TextureUVCoordinateSetDtor));
-    g_blockGraphics = reinterpret_cast<BlockGraphicsFn>(bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::BlockGraphicsForBlock));
-    if (!g_blockGraphics || !bedrocktools::core::terrain::install()) return;
+    g_getBlock = reinterpret_cast<BlockSourceGetBlockFn>(bettertools::memory::resolve(bettertools::memory::SignatureId::BlockSourceGetBlockForTessellation));
+    g_isSolidBlockingBlock = reinterpret_cast<BlockSourceIsSolidBlockingBlockFn>(bettertools::memory::resolve(bettertools::memory::SignatureId::BlockSourceIsSolidBlockingBlock));
+    g_textureCopyCtor = reinterpret_cast<TextureUVCopyCtorFn>(bettertools::memory::resolve(bettertools::memory::SignatureId::TextureUVCoordinateSetCopyCtor));
+    g_textureDtor = reinterpret_cast<TextureUVDtorFn>(bettertools::memory::resolve(bettertools::memory::SignatureId::TextureUVCoordinateSetDtor));
+    g_blockGraphics = reinterpret_cast<BlockGraphicsFn>(bettertools::memory::resolve(bettertools::memory::SignatureId::BlockGraphicsForBlock));
+    if (!g_blockGraphics || !bettertools::core::terrain::install()) return;
     if (!g_pipelineHook) {
-        g_pipelineHook = installHook(bedrocktools::memory::SignatureId::BlockTessellatorPipelineUseNewTessellation,
+        g_pipelineHook = installHook(bettertools::memory::SignatureId::BlockTessellatorPipelineUseNewTessellation,
             reinterpret_cast<void*>(pipelineDetour), &g_pipelineOriginal);
     }
 
@@ -650,12 +650,12 @@ void ConnectedGlassModule::installHooks() {
 
     if (!g_paneTessHook) {
         g_paneTessHook = installHook(
-            bedrocktools::memory::SignatureId::BlockTessellatorTessellateDoubleThinFenceInWorld,
+            bettertools::memory::SignatureId::BlockTessellatorTessellateDoubleThinFenceInWorld,
             reinterpret_cast<void*>(paneTessDetour), &g_paneTessOriginal);
     }
     if (!g_bgGetTextureHook) {
         g_bgGetTextureHook = installHook(
-            bedrocktools::memory::SignatureId::BlockGraphicsGetTexture,
+            bettertools::memory::SignatureId::BlockGraphicsGetTexture,
             reinterpret_cast<void*>(bgGetTextureDetour), &g_bgGetTextureOriginal);
     }
 
@@ -672,12 +672,12 @@ void ConnectedGlassModule::onEnable() {
     applySettings();
     if (!m_hooked) installHooks();
     g_enabled.store(m_hooked, std::memory_order_release);
-    if (m_hooked) bedrocktools::core::terrain::requestRebuild();
+    if (m_hooked) bettertools::core::terrain::requestRebuild();
 }
 
 void ConnectedGlassModule::onDisable() {
     g_enabled.store(false, std::memory_order_release);
-    if (m_hooked) bedrocktools::core::terrain::requestRebuild();
+    if (m_hooked) bettertools::core::terrain::requestRebuild();
 }
 
 void ConnectedGlassModule::loadConfig(const nlohmann::json& j) {
@@ -696,7 +696,7 @@ void ConnectedGlassModule::loadConfig(const nlohmann::json& j) {
     affectBottomFace = j.value("affectBottomFace", affectBottomFace);
     borderWidth = j.value("borderWidth", borderWidth);
     applySettings();
-    if (enabled && m_hooked) bedrocktools::core::terrain::requestRebuild();
+    if (enabled && m_hooked) bettertools::core::terrain::requestRebuild();
 }
 
 void ConnectedGlassModule::saveConfig(nlohmann::json& j) {

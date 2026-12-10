@@ -1,8 +1,8 @@
 #include "nodisconnect.hpp"
 #include "core/memory/Hooks.hpp"
-#include <bedrocktools/events/ClientInstanceUpdateEvent.hpp>
-#include <bedrocktools/events/EventBus.hpp>
-#include <bedrocktools/memory/Signatures.hpp>
+#include <bettertools/events/ClientInstanceUpdateEvent.hpp>
+#include <bettertools/events/EventBus.hpp>
+#include <bettertools/memory/Signatures.hpp>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -11,7 +11,7 @@
 #include <utility>
 
 namespace {
-using bedrocktools::memory::SignatureId;
+using bettertools::memory::SignatureId;
 using AppCommandFn = void(*)(void*, std::int32_t);
 using PlatformFn = void(*)(void*);
 using TrimMemoryFn = void(*)(void*, std::int32_t);
@@ -42,8 +42,8 @@ TrimMemoryFn trimMemoryOriginal = nullptr;
 ShutdownFn shutdownOriginal = nullptr;
 LocalPlayerFn getLocalPlayer = nullptr;
 bool (*eduMultiplayerOriginal)(void*) = nullptr;
-std::array<bedrocktools::hooks::Handle, 5> fastHooks{};
-bedrocktools::hooks::Handle eduHook = nullptr;
+std::array<bettertools::hooks::Handle, 5> fastHooks{};
+bettertools::hooks::Handle eduHook = nullptr;
 bool initialized = false;
 
 struct BackgroundState {
@@ -179,7 +179,7 @@ void shutdownDetour(void* env, void* activity) {
     if (shutdownOriginal) shutdownOriginal(env, activity);
 }
 
-void clientUpdated(bedrocktools::events::ClientInstanceUpdateEvent& event) {
+void clientUpdated(bettertools::events::ClientInstanceUpdateEvent& event) {
     const bool enabled = active();
     sessionActive.store(enabled && fastResumeReady.load(std::memory_order_acquire)
         && getLocalPlayer && event.clientInstance
@@ -197,19 +197,19 @@ void clientUpdated(bedrocktools::events::ClientInstanceUpdateEvent& event) {
 }
 
 template <class Function>
-bedrocktools::hooks::Handle install(std::uintptr_t target, void* detour, Function** original) {
-    return bedrocktools::hooks::install(reinterpret_cast<void*>(target), detour, reinterpret_cast<void**>(original));
+bettertools::hooks::Handle install(std::uintptr_t target, void* detour, Function** original) {
+    return bettertools::hooks::install(reinterpret_cast<void*>(target), detour, reinterpret_cast<void**>(original));
 }
 
 void installFastResume() {
-    const auto command = bedrocktools::memory::resolve(SignatureId::NoDisconnectAppCommand);
-    const auto suspend = bedrocktools::memory::resolve(SignatureId::NoDisconnectAppSuspend);
-    const auto resume = bedrocktools::memory::resolve(SignatureId::NoDisconnectAppResume);
-    const auto trim = bedrocktools::memory::resolve(SignatureId::NoDisconnectTrimMemory);
-    getLocalPlayer = reinterpret_cast<LocalPlayerFn>(bedrocktools::memory::resolve(SignatureId::ClientInstanceGetLocalPlayer));
-    auto library = bedrocktools::hooks::openLibrary("libminecraftpe.so");
-    const auto shutdown = bedrocktools::hooks::symbol(library, "Java_com_mojang_minecraftpe_MainActivity_nativeShutdown");
-    bedrocktools::hooks::closeLibrary(library);
+    const auto command = bettertools::memory::resolve(SignatureId::NoDisconnectAppCommand);
+    const auto suspend = bettertools::memory::resolve(SignatureId::NoDisconnectAppSuspend);
+    const auto resume = bettertools::memory::resolve(SignatureId::NoDisconnectAppResume);
+    const auto trim = bettertools::memory::resolve(SignatureId::NoDisconnectTrimMemory);
+    getLocalPlayer = reinterpret_cast<LocalPlayerFn>(bettertools::memory::resolve(SignatureId::ClientInstanceGetLocalPlayer));
+    auto library = bettertools::hooks::openLibrary("libminecraftpe.so");
+    const auto shutdown = bettertools::hooks::symbol(library, "Java_com_mojang_minecraftpe_MainActivity_nativeShutdown");
+    bettertools::hooks::closeLibrary(library);
     if (!command || !suspend || !resume || !trim || !shutdown || !getLocalPlayer || !eduHook) return;
 
     fastHooks[0] = install(suspend, reinterpret_cast<void*>(suspendDetour), &suspendOriginal);
@@ -222,7 +222,7 @@ void installFastResume() {
         return;
     }
     for (auto it = fastHooks.rbegin(); it != fastHooks.rend(); ++it) {
-        bedrocktools::hooks::remove(*it);
+        bettertools::hooks::remove(*it);
         *it = nullptr;
     }
 }
@@ -234,9 +234,9 @@ NoDisconnectModule::NoDisconnectModule()
 void NoDisconnectModule::onInit() {
     if (initialized) return;
     initialized = true;
-    const auto edu = bedrocktools::memory::resolve(SignatureId::EduMultiplayer);
+    const auto edu = bettertools::memory::resolve(SignatureId::EduMultiplayer);
     if (edu) eduHook = install(edu, reinterpret_cast<void*>(eduMultiplayerDetour), &eduMultiplayerOriginal);
-    bedrocktools::events::bus().subscribe<bedrocktools::events::ClientInstanceUpdateEvent>(clientUpdated);
+    bettertools::events::bus().subscribe<bettertools::events::ClientInstanceUpdateEvent>(clientUpdated);
     installFastResume();
 }
 

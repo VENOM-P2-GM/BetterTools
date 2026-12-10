@@ -2,8 +2,8 @@
 
 #include "core/TerrainBuild.hpp"
 #include "core/memory/Hooks.hpp"
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/sdk/world/Chunk.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/world/Chunk.hpp>
 
 #include <algorithm>
 #include <array>
@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-namespace bedrocktools::feature::coloredlights {
+namespace bettertools::feature::coloredlights {
 namespace {
 
 using sdk::Block;

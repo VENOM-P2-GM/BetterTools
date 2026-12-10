@@ -4,7 +4,7 @@
 #include <filesystem>
 #include <string>
 
-namespace bedrocktools::core {
+namespace bettertools::core {
 
 class Runtime {
 public:

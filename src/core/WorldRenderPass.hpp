@@ -1,6 +1,6 @@
 #pragma once
 
-namespace bedrocktools::core::worldrender {
+namespace bettertools::core::worldrender {
 
 enum class Phase { Before, After };
 using Callback = void (*)(void* levelRenderer, void* screenContext);

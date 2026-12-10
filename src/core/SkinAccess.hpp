@@ -1,10 +1,10 @@
 #pragma once
 
-#include <bedrocktools/sdk/Memory.hpp>
-#include <bedrocktools/sdk/Offsets.hpp>
+#include <bettertools/sdk/Memory.hpp>
+#include <bettertools/sdk/Offsets.hpp>
 #include <cstdint>
 
-namespace bedrocktools::core::skin {
+namespace bettertools::core::skin {
 
 struct ImageView {
     const std::uint8_t* pixels = nullptr;

@@ -1,8 +1,8 @@
 #include "swingmodifier.hpp"
 #include "core/memory/Hooks.hpp"
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/sdk/Memory.hpp>
-#include <bedrocktools/sdk/Offsets.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/Memory.hpp>
+#include <bettertools/sdk/Offsets.hpp>
 
 static SwingModifierModule* g_swingMod = nullptr;
 
@@ -35,10 +35,10 @@ static int _getModifiedSwingDuration_hook(void* self) {
 }
 
 void SwingModifierModule::onInit() {
-    uintptr_t renderFirstPerson = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ItemInHandRendererRenderFirstPerson);
+    uintptr_t renderFirstPerson = bettertools::memory::resolve(bettertools::memory::SignatureId::ItemInHandRendererRenderFirstPerson);
     if (renderFirstPerson != 0) {
-        const auto transformPatch = bedrocktools::memory::resolve(
-            bedrocktools::memory::SignatureId::ItemInHandFirstPersonTransformPatch);
+        const auto transformPatch = bettertools::memory::resolve(
+            bettertools::memory::SignatureId::ItemInHandFirstPersonTransformPatch);
         if (!m_patchTarget && transformPatch != 0) {
             m_patchTarget = reinterpret_cast<void*>(transformPatch);
             m_patchTarget2 = reinterpret_cast<void*>(transformPatch + sizeof(std::uint32_t));
@@ -46,14 +46,14 @@ void SwingModifierModule::onInit() {
             memcpy(m_originalBytes2, m_patchTarget2, 4);
         }
         if(!m_renderFirstPersonHooked){
-            bedrocktools::hooks::install((void*)renderFirstPerson, (void*)_renderFirstPerson_hook, (void**)&_renderFirstPerson_orig);
+            bettertools::hooks::install((void*)renderFirstPerson, (void*)_renderFirstPerson_hook, (void**)&_renderFirstPerson_orig);
             m_renderFirstPersonHooked = true;
         }
     }
     if(!m_getModifiedSwingDurationHooked){
-        uintptr_t addr = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MobGetModifiedSwingDuration);
+        uintptr_t addr = bettertools::memory::resolve(bettertools::memory::SignatureId::MobGetModifiedSwingDuration);
         if (addr != 0) {
-            bedrocktools::hooks::install((void*)addr, (void*)_getModifiedSwingDuration_hook, (void**)&_getModifiedSwingDuration_orig);
+            bettertools::hooks::install((void*)addr, (void*)_getModifiedSwingDuration_hook, (void**)&_getModifiedSwingDuration_orig);
             m_getModifiedSwingDurationHooked = true;
         }
     }
@@ -62,15 +62,15 @@ void SwingModifierModule::onInit() {
 void SwingModifierModule::applyPatch() {
     if (m_patched || !m_patchTarget || !m_patchTarget2) return;
     uint32_t nop = 0xD503201F; 
-    bedrocktools::sdk::patchMemory(m_patchTarget, &nop, 4);
-    bedrocktools::sdk::patchMemory(m_patchTarget2, &nop, 4);
+    bettertools::sdk::patchMemory(m_patchTarget, &nop, 4);
+    bettertools::sdk::patchMemory(m_patchTarget2, &nop, 4);
     m_patched = true;
 }
 
 void SwingModifierModule::removePatch() {
     if (!m_patched || !m_patchTarget) return;
-    bedrocktools::sdk::patchMemory(m_patchTarget, m_originalBytes, 4);
-    bedrocktools::sdk::patchMemory(m_patchTarget2, m_originalBytes2, 4);
+    bettertools::sdk::patchMemory(m_patchTarget, m_originalBytes, 4);
+    bettertools::sdk::patchMemory(m_patchTarget2, m_originalBytes2, 4);
     m_patched = false;
 }
 

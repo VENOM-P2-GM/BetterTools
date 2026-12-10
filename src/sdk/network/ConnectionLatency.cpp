@@ -1,15 +1,15 @@
 #include "ConnectionLatency.hpp"
 
 #include "core/memory/Hooks.hpp"
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/sdk/network/NetworkPeer.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/network/NetworkPeer.hpp>
 
 #include <atomic>
 #include <memory>
 #include <new>
 #include <utility>
 
-namespace bedrocktools::sdk::connectionLatency {
+namespace bettertools::sdk::connectionLatency {
 namespace {
 
 using PeerHandle = std::shared_ptr<void>;

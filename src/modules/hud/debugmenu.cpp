@@ -1,12 +1,12 @@
 #include "debugmenu.hpp"
-#include <bedrocktools/Version.hpp>
+#include <bettertools/Version.hpp>
 #include "modules/ModuleRegistry.hpp"
 #include "modules/player/timechanger.hpp"
-#include <bedrocktools/events/EventBus.hpp>
-#include <bedrocktools/sdk/Offsets.hpp>
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/sdk/Memory.hpp>
-#include <bedrocktools/sdk/world/Actor.hpp>
+#include <bettertools/events/EventBus.hpp>
+#include <bettertools/sdk/Offsets.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/Memory.hpp>
+#include <bettertools/sdk/world/Actor.hpp>
 #include "core/memory/Hooks.hpp"
 
 #include <cmath>
@@ -51,7 +51,7 @@ struct BlockPos {
 static void s_debugTickCallback(void* _this) {
     if (!g_debugMod || !g_debugMod->enabled || !_this) return;
 
-    const auto* player = static_cast<const bedrocktools::sdk::Player*>(_this);
+    const auto* player = static_cast<const bettertools::sdk::Player*>(_this);
     const auto rotation = player->rotation();
     const auto pos = player->position();
     if (!std::isfinite(rotation.x) || !std::isfinite(rotation.y) ||
@@ -60,14 +60,14 @@ static void s_debugTickCallback(void* _this) {
     g_debugMod->updateData(rotation.y, rotation.x, pos);
 
     if (s_getBiome) {
-        uintptr_t dimension = *(uintptr_t*)((uintptr_t)_this + bedrocktools::sdk::offsets::Actor::mDimension);
+        uintptr_t dimension = *(uintptr_t*)((uintptr_t)_this + bettertools::sdk::offsets::Actor::mDimension);
         if (dimension) {
-            uintptr_t blockSource = *(uintptr_t*)(dimension + bedrocktools::sdk::offsets::Dimension::mBlockSource);
+            uintptr_t blockSource = *(uintptr_t*)(dimension + bettertools::sdk::offsets::Dimension::mBlockSource);
             if (blockSource) {
                 BlockPos bp(pos.x, pos.y, pos.z);
                 void* biome = s_getBiome((void*)blockSource, &bp);
                 if (biome) {
-                    std::string* biomeNamePtr = (std::string*)((uintptr_t)biome + bedrocktools::sdk::offsets::Biome::mHash + 8);
+                    std::string* biomeNamePtr = (std::string*)((uintptr_t)biome + bettertools::sdk::offsets::Biome::mHash + 8);
                     if (biomeNamePtr && !biomeNamePtr->empty()) {
                         g_debugMod->m_biomeName = *biomeNamePtr;
                     } else {
@@ -79,7 +79,7 @@ static void s_debugTickCallback(void* _this) {
     }
 }
 
-using GetRuntimeActorListFn = std::vector<void*> (*)(const bedrocktools::sdk::Level*);
+using GetRuntimeActorListFn = std::vector<void*> (*)(const bettertools::sdk::Level*);
 static GetRuntimeActorListFn s_getRuntimeActorList = nullptr;
 
 typedef bool (*LevelInitialize_t)(void*              _this,
@@ -126,9 +126,9 @@ static void s_levelDtorVtable0Hook(void* _this) {
 
 static void s_installLevelHooks(DebugMenuModule* mod) {
     if (!mod->m_levelInitHooked) {
-        uintptr_t addr = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::LevelInit);
+        uintptr_t addr = bettertools::memory::resolve(bettertools::memory::SignatureId::LevelInit);
         if (addr) {
-            bedrocktools::hooks::install((void*)addr,
+            bettertools::hooks::install((void*)addr,
                       (void*)s_levelInitializeHook,
                       (void**)&s_origLevelInitialize);
             mod->m_levelInitHooked = true;
@@ -136,9 +136,9 @@ static void s_installLevelHooks(DebugMenuModule* mod) {
     }
 
     if (!mod->m_levelDtorHooked) {
-        uintptr_t addr = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::LevelDtor);
+        uintptr_t addr = bettertools::memory::resolve(bettertools::memory::SignatureId::LevelDtor);
         if (addr) {
-            bedrocktools::hooks::install((void*)addr,
+            bettertools::hooks::install((void*)addr,
                       (void*)s_levelDtorVtable0Hook,
                       (void**)&s_origLevelDtorVtable0);
             mod->m_levelDtorHooked = true;
@@ -158,7 +158,7 @@ DebugMenuModule::~DebugMenuModule() {
     if (g_debugMod == this) g_debugMod = nullptr;
 }
 
-void DebugMenuModule::updateData(float yaw, float pitch, const bedrocktools::sdk::Vec3& pos) {
+void DebugMenuModule::updateData(float yaw, float pitch, const bettertools::sdk::Vec3& pos) {
     m_yaw = yaw;
     m_pitch = pitch;
     m_pos = pos;
@@ -185,7 +185,7 @@ void DebugMenuModule::updateData(float yaw, float pitch, const bedrocktools::sdk
     }
 
     m_entityCount = m_level && s_getRuntimeActorList
-        ? static_cast<int>(s_getRuntimeActorList(static_cast<const bedrocktools::sdk::Level*>(m_level)).size()) : 0;
+        ? static_cast<int>(s_getRuntimeActorList(static_cast<const bettertools::sdk::Level*>(m_level)).size()) : 0;
 
     if (m_level && m_timeChanger) {
         m_worldTime = m_timeChanger->getRealTime(m_level);
@@ -196,17 +196,17 @@ void DebugMenuModule::updateData(float yaw, float pitch, const bedrocktools::sdk
 }
 
 void DebugMenuModule::onInit() {
-    m_timeChanger = static_cast<TimeChangerModule*>(ModuleRegistry::get().find("bedrocktools.Time Changer"));
-    bedrocktools::events::bus().subscribe<bedrocktools::events::LocalPlayerTickEvent>([](auto& event) { s_debugTickCallback(event.player); });
+    m_timeChanger = static_cast<TimeChangerModule*>(ModuleRegistry::get().find("bettertools.Time Changer"));
+    bettertools::events::bus().subscribe<bettertools::events::LocalPlayerTickEvent>([](auto& event) { s_debugTickCallback(event.player); });
 
-    s_getRuntimeActorList = reinterpret_cast<GetRuntimeActorListFn>(bedrocktools::memory::resolve(
-        bedrocktools::memory::SignatureId::LevelGetRuntimeActorList));
+    s_getRuntimeActorList = reinterpret_cast<GetRuntimeActorListFn>(bettertools::memory::resolve(
+        bettertools::memory::SignatureId::LevelGetRuntimeActorList));
 
     if (!this->m_cursorHooked) {
-        uintptr_t addr = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::HudCursor);
+        uintptr_t addr = bettertools::memory::resolve(bettertools::memory::SignatureId::HudCursor);
         if (addr != 0) {
             this->m_cursorPatchTarget = (void*)addr;
-            bedrocktools::hooks::install(
+            bettertools::hooks::install(
                     this->m_cursorPatchTarget,
                     (void*)s_cursorRenderHook,
                     (void**)&s_origCursorRender
@@ -216,7 +216,7 @@ void DebugMenuModule::onInit() {
     }
 
     if (!s_getBiome) {
-        uintptr_t addr = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::BlockSourceGetBiome);
+        uintptr_t addr = bettertools::memory::resolve(bettertools::memory::SignatureId::BlockSourceGetBiome);
         if (addr != 0) {
             s_getBiome = (BlockSource_getBiome_t)addr;
         }
@@ -270,7 +270,7 @@ void DebugMenuModule::onFrame() {
     std::list<std::string> stringStore;
 
     if (!m_cacheInit) {
-        const auto fontPath = bedrocktools::core::Runtime::get().resourceDirectory() / "minecraft.ttf";
+        const auto fontPath = bettertools::core::Runtime::get().resourceDirectory() / "minecraft.ttf";
         std::ifstream fontFile(fontPath, std::ios::binary);
         if (fontFile) {
             std::vector<unsigned char> font((std::istreambuf_iterator<char>(fontFile)), std::istreambuf_iterator<char>());
@@ -423,7 +423,7 @@ void DebugMenuModule::onFrame() {
             rightLines.push_back({t, c == 0 ? 0xFFE6E6E6 : c});
         };
 
-        addLeft(std::string(bedrocktools::Name) + " v" + std::string(bedrocktools::Version), 0xFF55D2FF);
+        addLeft(std::string(bettertools::Name) + " v" + std::string(bettertools::Version), 0xFF55D2FF);
         addLeft("");
         
         char buf[128];

@@ -2,11 +2,11 @@
 #include "tablist.hpp"
 #include "core/SkinAccess.hpp"
 #include "modules/ModuleRegistry.hpp"
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/sdk/Memory.hpp>
-#include <bedrocktools/sdk/Offsets.hpp>
-#include <bedrocktools/sdk/world/Actor.hpp>
-#include <bedrocktools/events/EventBus.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/Memory.hpp>
+#include <bettertools/sdk/Offsets.hpp>
+#include <bettertools/sdk/world/Actor.hpp>
+#include <bettertools/events/EventBus.hpp>
 
 #include <algorithm>
 #include <array>
@@ -18,7 +18,7 @@
 constexpr int HEAD_TEX_SIZE = 64;
 using ExpandedHead = std::array<uint8_t, HEAD_TEX_SIZE * HEAD_TEX_SIZE * 4>;
 
-using GetRuntimeActorList_t = std::vector<void*>(*)(const bedrocktools::sdk::Level*);
+using GetRuntimeActorList_t = std::vector<void*>(*)(const bettertools::sdk::Level*);
 using ActorIsPlayer_t = bool(*)(void*);
 using ActorGetNameTag_t = std::string(*)(void*);
 
@@ -54,7 +54,7 @@ static std::string cleanPlayerName(const std::string& input) {
 }
 
 static bool extractHeadFromActor(void* actor, TablistHeadPixels& out) {
-    const auto [pixels, width, height] = bedrocktools::core::skin::fromPlayer(actor);
+    const auto [pixels, width, height] = bettertools::core::skin::fromPlayer(actor);
 
     if (!pixels || width < 64 || width > 256 || height < width / 2 || height > 256 || width % 64 != 0 || height % 32 != 0) {
         return false;
@@ -104,13 +104,13 @@ static std::string getActorName(void* actor) {
         if (!name.empty()) return name;
     }
 
-    auto* filteredName = reinterpret_cast<const std::string*>(reinterpret_cast<uintptr_t>(actor) + bedrocktools::sdk::offsets::Actor::mFilteredNameTag);
+    auto* filteredName = reinterpret_cast<const std::string*>(reinterpret_cast<uintptr_t>(actor) + bettertools::sdk::offsets::Actor::mFilteredNameTag);
     if (filteredName && !filteredName->empty() && filteredName->size() <= 256) {
         auto name = cleanPlayerName(*filteredName);
         if (!name.empty()) return name;
     }
 
-    auto* playerName = reinterpret_cast<const std::string*>(reinterpret_cast<uintptr_t>(actor) + bedrocktools::sdk::offsets::Player::mName);
+    auto* playerName = reinterpret_cast<const std::string*>(reinterpret_cast<uintptr_t>(actor) + bettertools::sdk::offsets::Player::mName);
     if (playerName && !playerName->empty() && playerName->size() <= 256) {
         return cleanPlayerName(*playerName);
     }
@@ -150,7 +150,7 @@ void TablistModule::onLocalPlayerTick(void* localPlayer) {
     if (++m_refreshTicks < 20) return;
     m_refreshTicks = 0;
 
-    const auto* level = static_cast<const bedrocktools::sdk::Player*>(localPlayer)->level();
+    const auto* level = static_cast<const bettertools::sdk::Player*>(localPlayer)->level();
     const auto actors = level && s_getRuntimeActorList
         ? s_getRuntimeActorList(level) : std::vector<void*>{};
 
@@ -192,10 +192,10 @@ void TablistModule::onLocalPlayerTick(void* localPlayer) {
 }
 
 void TablistModule::onInit() {
-    s_getRuntimeActorList = reinterpret_cast<GetRuntimeActorList_t>(bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::LevelGetRuntimeActorList));
-    s_actorIsPlayer = reinterpret_cast<ActorIsPlayer_t>(bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ActorIsPlayer));
-    s_actorGetNameTag = reinterpret_cast<ActorGetNameTag_t>(bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ActorGetNameTag));
-    bedrocktools::events::bus().subscribe<bedrocktools::events::LocalPlayerTickEvent>([](auto& event) { tablistTickCallback(event.player); });
+    s_getRuntimeActorList = reinterpret_cast<GetRuntimeActorList_t>(bettertools::memory::resolve(bettertools::memory::SignatureId::LevelGetRuntimeActorList));
+    s_actorIsPlayer = reinterpret_cast<ActorIsPlayer_t>(bettertools::memory::resolve(bettertools::memory::SignatureId::ActorIsPlayer));
+    s_actorGetNameTag = reinterpret_cast<ActorGetNameTag_t>(bettertools::memory::resolve(bettertools::memory::SignatureId::ActorGetNameTag));
+    bettertools::events::bus().subscribe<bettertools::events::LocalPlayerTickEvent>([](auto& event) { tablistTickCallback(event.player); });
 }
 
 void TablistModule::onEnable() {

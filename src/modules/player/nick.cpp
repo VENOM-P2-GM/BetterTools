@@ -1,14 +1,14 @@
 #include "nick.hpp"
 #include "core/memory/Hooks.hpp"
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/events/EventBus.hpp>
-#include <bedrocktools/sdk/Offsets.hpp>
-#include <bedrocktools/sdk/Memory.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/events/EventBus.hpp>
+#include <bettertools/sdk/Offsets.hpp>
+#include <bettertools/sdk/Memory.hpp>
 #include <cctype>
 #include <string>
 #include <utility>
 #include <vector>
-#include <bedrocktools/sdk/world/Actor.hpp>
+#include <bettertools/sdk/world/Actor.hpp>
 
 static NickModule* g_nickMod = nullptr;
 
@@ -103,7 +103,7 @@ static void replaceDisplayedName(std::string& text) {
 
 static void addMessage(void* guiData, void* message, std::int32_t filterContext) {
     if (message && g_nickMod && g_nickMod->enabled) {
-        using namespace bedrocktools::sdk;
+        using namespace bettertools::sdk;
         using namespace offsets::GuiMessage;
         const auto type = field<std::int32_t>(message, Type);
         if (type >= 1 && type <= 8) {
@@ -138,9 +138,9 @@ static void drawDebugText(void* context, const void* rect, std::string&& text,
 static void (*_setNameTag_orig)(void*, std::string*) = nullptr;
 static void nickTick(void* _this) {
     if (!g_nickMod || !_this) return;
-    auto* player = static_cast<bedrocktools::sdk::Player*>(_this);
+    auto* player = static_cast<bettertools::sdk::Player*>(_this);
     auto* pName = &player->name();
-    auto* pFilteredNameTag = &bedrocktools::sdk::field<std::string>(player, bedrocktools::sdk::offsets::Actor::mFilteredNameTag);
+    auto* pFilteredNameTag = &bettertools::sdk::field<std::string>(player, bettertools::sdk::offsets::Actor::mFilteredNameTag);
     if (g_nickMod->enabled) {
         
         if (g_nickMod->m_originalName.empty()) {
@@ -190,29 +190,29 @@ NickModule::~NickModule() {
 }
 
 void NickModule::onInit() {
-    using bedrocktools::memory::SignatureId;
-    using bedrocktools::memory::resolve;
+    using bettertools::memory::SignatureId;
+    using bettertools::memory::resolve;
     if (!drawTextOriginal) {
         const auto target = resolve(SignatureId::MinecraftUIRenderContextDrawText);
-        bedrocktools::hooks::install(reinterpret_cast<void*>(target), reinterpret_cast<void*>(drawText),
+        bettertools::hooks::install(reinterpret_cast<void*>(target), reinterpret_cast<void*>(drawText),
                                     reinterpret_cast<void**>(&drawTextOriginal), pl::memory::HookPriority::Low);
     }
     if (!drawDebugTextOriginal) {
         const auto target = resolve(SignatureId::MinecraftUIRenderContextDrawDebugText);
-        bedrocktools::hooks::install(reinterpret_cast<void*>(target), reinterpret_cast<void*>(drawDebugText),
+        bettertools::hooks::install(reinterpret_cast<void*>(target), reinterpret_cast<void*>(drawDebugText),
                                     reinterpret_cast<void**>(&drawDebugTextOriginal), pl::memory::HookPriority::Low);
     }
 
     if (!addMessageOriginal) {
         const auto target = resolve(SignatureId::GuiDataAddMessage);
-        if (target) bedrocktools::hooks::install(reinterpret_cast<void*>(target), reinterpret_cast<void*>(addMessage),
+        if (target) bettertools::hooks::install(reinterpret_cast<void*>(target), reinterpret_cast<void*>(addMessage),
                                     reinterpret_cast<void**>(&addMessageOriginal), pl::memory::HookPriority::Normal);
     }
 
     if (!m_tickHooked) {
-        bedrocktools::events::bus().subscribe<bedrocktools::events::LocalPlayerTickEvent>([](auto& event) { nickTick(event.player); });
+        bettertools::events::bus().subscribe<bettertools::events::LocalPlayerTickEvent>([](auto& event) { nickTick(event.player); });
         m_tickHooked = true;
-        uintptr_t setNameTagAddr = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ActorSetNameTag);
+        uintptr_t setNameTagAddr = bettertools::memory::resolve(bettertools::memory::SignatureId::ActorSetNameTag);
         if (setNameTagAddr != 0) {
             _setNameTag_orig = (void (*)(void*, std::string*))setNameTagAddr;
         }

@@ -1,13 +1,13 @@
 #include "chatheads.hpp"
 #include "core/SkinAccess.hpp"
 #include "modules/player/nick.hpp"
-#include <bedrocktools/sdk/world/Actor.hpp>
+#include <bettertools/sdk/world/Actor.hpp>
 
 #include "core/memory/Hooks.hpp"
 #include "modules/ModuleRegistry.hpp"
-#include <bedrocktools/events/EventBus.hpp>
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/sdk/Offsets.hpp>
+#include <bettertools/events/EventBus.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/Offsets.hpp>
 #include <pl/ModMenu.hpp>
 
 #include <algorithm>
@@ -62,7 +62,7 @@ using DrawTextFn = void (*)(void *, Font &, const RectangleArea &,
                             TextAlignment, const TextMeasureData &,
                             const CaretMeasureData &);
 using GuiDataAddMessageFn = void (*)(void *, void *, std::int32_t);
-using GetRuntimeActorListFn = std::vector<void *> (*)(const bedrocktools::sdk::Level*);
+using GetRuntimeActorListFn = std::vector<void *> (*)(const bettertools::sdk::Level*);
 using ActorIsPlayerFn = bool (*)(void *);
 using ActorGetNameTagFn = std::string (*)(void *);
 
@@ -71,10 +71,10 @@ void *g_playerListReadOriginal = nullptr;
 DrawDebugTextFn g_drawDebugTextOriginal = nullptr;
 DrawTextFn g_drawTextOriginal = nullptr;
 GuiDataAddMessageFn g_guiDataAddMessageOriginal = nullptr;
-bedrocktools::hooks::Handle g_playerListReadHook = nullptr;
-bedrocktools::hooks::Handle g_drawDebugTextHook = nullptr;
-bedrocktools::hooks::Handle g_drawTextHook = nullptr;
-bedrocktools::hooks::Handle g_guiDataAddMessageHook = nullptr;
+bettertools::hooks::Handle g_playerListReadHook = nullptr;
+bettertools::hooks::Handle g_drawDebugTextHook = nullptr;
+bettertools::hooks::Handle g_drawTextHook = nullptr;
+bettertools::hooks::Handle g_guiDataAddMessageHook = nullptr;
 GetRuntimeActorListFn g_getRuntimeActorList = nullptr;
 ActorIsPlayerFn g_actorIsPlayer = nullptr;
 ActorGetNameTagFn g_actorGetNameTag = nullptr;
@@ -112,7 +112,7 @@ std::string cleanPlayerName(const std::string &input) {
   return output;
 }
 
-bool extractChatHead(const bedrocktools::core::skin::ImageView& image, ChatHeadPixels &output) {
+bool extractChatHead(const bettertools::core::skin::ImageView& image, ChatHeadPixels &output) {
   const auto [pixels, width, height] = image;
   if (!pixels || width < 64 || width > 256 || width % 64 != 0 || height < width / 2 ||
       height > 256 || height % 32 != 0) {
@@ -203,13 +203,13 @@ std::vector<std::string> getActorNames(void *actor) {
 
   const auto *playerName = reinterpret_cast<const std::string *>(
       reinterpret_cast<std::byte *>(actor) +
-      bedrocktools::sdk::offsets::Player::mName);
+      bettertools::sdk::offsets::Player::mName);
   if (!playerName->empty() && playerName->size() <= 256)
     appendNameAlias(aliases, *playerName);
 
   const auto *filteredName = reinterpret_cast<const std::string *>(
       reinterpret_cast<std::byte *>(actor) +
-      bedrocktools::sdk::offsets::Actor::mFilteredNameTag);
+      bettertools::sdk::offsets::Actor::mFilteredNameTag);
   if (!filteredName->empty() && filteredName->size() <= 256)
     appendNameAlias(aliases, *filteredName);
 
@@ -257,11 +257,11 @@ float getGuiScale(void *renderContext) {
 
   auto *client = *reinterpret_cast<void **>(
       reinterpret_cast<std::byte *>(renderContext) +
-      bedrocktools::sdk::offsets::MinecraftUIRenderContext::mClient);
+      bettertools::sdk::offsets::MinecraftUIRenderContext::mClient);
   if (!client)
     return 1.0f;
 
-  const auto target = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ClientInstanceGetGuiScale);
+  const auto target = bettertools::memory::resolve(bettertools::memory::SignatureId::ClientInstanceGetGuiScale);
   if (!target)
     return 1.0f;
 
@@ -277,26 +277,26 @@ bool isCurrentChatText(void *renderContext, const std::string &cleanText) {
 
   auto *client = *reinterpret_cast<void **>(
       reinterpret_cast<std::byte *>(renderContext) +
-      bedrocktools::sdk::offsets::MinecraftUIRenderContext::mClient);
+      bettertools::sdk::offsets::MinecraftUIRenderContext::mClient);
   if (!client)
     return g_chatHeads && g_chatHeads->isRecentChatText(cleanText);
 
   auto *guiData = *reinterpret_cast<void **>(
       reinterpret_cast<std::byte *>(client) +
-      bedrocktools::sdk::offsets::ClientInstance::mGuiData);
+      bettertools::sdk::offsets::ClientInstance::mGuiData);
   if (!guiData)
     return g_chatHeads && g_chatHeads->isRecentChatText(cleanText);
 
   const auto guiDataAddress = reinterpret_cast<std::uintptr_t>(guiData);
   const auto begin = *reinterpret_cast<const std::uintptr_t *>(
-      guiDataAddress + bedrocktools::sdk::offsets::GuiData::mGuiMessages);
+      guiDataAddress + bettertools::sdk::offsets::GuiData::mGuiMessages);
   const auto end = *reinterpret_cast<const std::uintptr_t *>(
-      guiDataAddress + bedrocktools::sdk::offsets::GuiData::mGuiMessagesEnd);
+      guiDataAddress + bettertools::sdk::offsets::GuiData::mGuiMessagesEnd);
   if (!begin || end < begin)
     return g_chatHeads && g_chatHeads->isRecentChatText(cleanText);
 
   const auto byteCount = end - begin;
-  constexpr auto stride = bedrocktools::sdk::offsets::GuiMessage::Size;
+  constexpr auto stride = bettertools::sdk::offsets::GuiMessage::Size;
   if (byteCount % stride != 0 || byteCount / stride > MaxGuiMessages) {
     return g_chatHeads && g_chatHeads->isRecentChatText(cleanText);
   }
@@ -312,13 +312,13 @@ bool isCurrentChatText(void *renderContext, const std::string &cleanText) {
 
   for (auto entry = begin; entry < end; entry += stride) {
     const auto &fullString = *reinterpret_cast<const std::string *>(
-        entry + bedrocktools::sdk::offsets::GuiMessage::FullString);
+        entry + bettertools::sdk::offsets::GuiMessage::FullString);
     const auto &message = *reinterpret_cast<const std::string *>(
-        entry + bedrocktools::sdk::offsets::GuiMessage::Message);
+        entry + bettertools::sdk::offsets::GuiMessage::Message);
     if (matches(fullString) || matches(message))
       return true;
-    if (*reinterpret_cast<const std::uint8_t *>(entry + bedrocktools::sdk::offsets::GuiMessage::FilteredFullStringPresent) &&
-        matches(*reinterpret_cast<const std::string *>(entry + bedrocktools::sdk::offsets::GuiMessage::FilteredFullString)))
+    if (*reinterpret_cast<const std::uint8_t *>(entry + bettertools::sdk::offsets::GuiMessage::FilteredFullStringPresent) &&
+        matches(*reinterpret_cast<const std::string *>(entry + bettertools::sdk::offsets::GuiMessage::FilteredFullString)))
       return true;
   }
 
@@ -339,10 +339,10 @@ void localPlayerTickCallback(void *localPlayer) {
     g_chatHeads->refreshPlayersFromWorld(localPlayer);
 }
 
-void chatScreenStateCallback(bedrocktools::events::ScreenPhase phase) {
+void chatScreenStateCallback(bettertools::events::ScreenPhase phase) {
   if (g_chatHeads) {
     g_chatHeads->setChatScreenOpen(phase ==
-                                   bedrocktools::events::ScreenPhase::Opened);
+                                   bettertools::events::ScreenPhase::Opened);
   }
 }
 
@@ -351,7 +351,7 @@ void drawNativeHead(void *renderContext, const ChatHeadPixels &pixels, float x,
   if (!renderContext || size <= 0.0f || alpha <= 0.01f)
     return;
 
-  const auto target = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextFillRectangle);
+  const auto target = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextFillRectangle);
   if (!target)
     return;
 
@@ -497,20 +497,20 @@ ChatHeadsModule::~ChatHeadsModule() {
 
 void ChatHeadsModule::onInit() {
   g_getRuntimeActorList =
-      reinterpret_cast<GetRuntimeActorListFn>(bedrocktools::memory::resolve(
-          bedrocktools::memory::SignatureId::LevelGetRuntimeActorList));
+      reinterpret_cast<GetRuntimeActorListFn>(bettertools::memory::resolve(
+          bettertools::memory::SignatureId::LevelGetRuntimeActorList));
   g_actorIsPlayer =
-      reinterpret_cast<ActorIsPlayerFn>(bedrocktools::memory::resolve(
-          bedrocktools::memory::SignatureId::ActorIsPlayer));
+      reinterpret_cast<ActorIsPlayerFn>(bettertools::memory::resolve(
+          bettertools::memory::SignatureId::ActorIsPlayer));
   g_actorGetNameTag =
-      reinterpret_cast<ActorGetNameTagFn>(bedrocktools::memory::resolve(
-          bedrocktools::memory::SignatureId::ActorGetNameTag));
-  bedrocktools::events::bus()
-      .subscribe<bedrocktools::events::LocalPlayerTickEvent>(
+      reinterpret_cast<ActorGetNameTagFn>(bettertools::memory::resolve(
+          bettertools::memory::SignatureId::ActorGetNameTag));
+  bettertools::events::bus()
+      .subscribe<bettertools::events::LocalPlayerTickEvent>(
           [](auto &event) { localPlayerTickCallback(event.player); });
-  bedrocktools::events::bus().subscribe<bedrocktools::events::ScreenStateEvent>(
+  bettertools::events::bus().subscribe<bettertools::events::ScreenStateEvent>(
       [](auto &event) {
-        if (event.screen == bedrocktools::events::ScreenKind::Chat) {
+        if (event.screen == bettertools::events::ScreenKind::Chat) {
           chatScreenStateCallback(event.phase);
         }
       });
@@ -520,37 +520,37 @@ void ChatHeadsModule::onEnable() {
   m_refreshTicks = 20;
   if (m_hooksInstalled) return;
 
-  const auto playerListRead = bedrocktools::memory::resolve(
-      bedrocktools::memory::SignatureId::PlayerListPacketRead);
+  const auto playerListRead = bettertools::memory::resolve(
+      bettertools::memory::SignatureId::PlayerListPacketRead);
   if (playerListRead) {
-    g_playerListReadHook = bedrocktools::hooks::install(
+    g_playerListReadHook = bettertools::hooks::install(
         reinterpret_cast<void *>(playerListRead),
         reinterpret_cast<void *>(chatHeadsPlayerListReadHook),
         &g_playerListReadOriginal);
   }
 
-  const auto drawDebugText = bedrocktools::memory::resolve(
-      bedrocktools::memory::SignatureId::MinecraftUIRenderContextDrawDebugText);
+  const auto drawDebugText = bettertools::memory::resolve(
+      bettertools::memory::SignatureId::MinecraftUIRenderContextDrawDebugText);
   if (drawDebugText) {
-    g_drawDebugTextHook = bedrocktools::hooks::install(
+    g_drawDebugTextHook = bettertools::hooks::install(
         reinterpret_cast<void *>(drawDebugText),
         reinterpret_cast<void *>(drawDebugTextHook),
         reinterpret_cast<void **>(&g_drawDebugTextOriginal));
   }
 
-  const auto drawText = bedrocktools::memory::resolve(
-      bedrocktools::memory::SignatureId::MinecraftUIRenderContextDrawText);
+  const auto drawText = bettertools::memory::resolve(
+      bettertools::memory::SignatureId::MinecraftUIRenderContextDrawText);
   if (drawText) {
-    g_drawTextHook = bedrocktools::hooks::install(
+    g_drawTextHook = bettertools::hooks::install(
         reinterpret_cast<void *>(drawText),
         reinterpret_cast<void *>(drawTextHook),
         reinterpret_cast<void **>(&g_drawTextOriginal));
   }
 
-  const auto addMessage = bedrocktools::memory::resolve(
-      bedrocktools::memory::SignatureId::GuiDataAddMessage);
+  const auto addMessage = bettertools::memory::resolve(
+      bettertools::memory::SignatureId::GuiDataAddMessage);
   if (addMessage) {
-    g_guiDataAddMessageHook = bedrocktools::hooks::install(
+    g_guiDataAddMessageHook = bettertools::hooks::install(
         reinterpret_cast<void *>(addMessage),
         reinterpret_cast<void *>(guiDataAddMessageHook),
         reinterpret_cast<void **>(&g_guiDataAddMessageOriginal), pl::memory::HookPriority::Low);
@@ -558,10 +558,10 @@ void ChatHeadsModule::onEnable() {
 
   m_hooksInstalled = g_drawDebugTextHook || g_drawTextHook;
   if (!m_hooksInstalled) {
-    if (g_guiDataAddMessageHook) bedrocktools::hooks::remove(g_guiDataAddMessageHook);
-    if (g_drawTextHook) bedrocktools::hooks::remove(g_drawTextHook);
-    if (g_drawDebugTextHook) bedrocktools::hooks::remove(g_drawDebugTextHook);
-    if (g_playerListReadHook) bedrocktools::hooks::remove(g_playerListReadHook);
+    if (g_guiDataAddMessageHook) bettertools::hooks::remove(g_guiDataAddMessageHook);
+    if (g_drawTextHook) bettertools::hooks::remove(g_drawTextHook);
+    if (g_drawDebugTextHook) bettertools::hooks::remove(g_drawDebugTextHook);
+    if (g_playerListReadHook) bettertools::hooks::remove(g_playerListReadHook);
     g_guiDataAddMessageHook = nullptr;
     g_drawTextHook = nullptr;
     g_drawDebugTextHook = nullptr;
@@ -574,10 +574,10 @@ void ChatHeadsModule::onEnable() {
 }
 
 void ChatHeadsModule::onDisable() {
-  if (g_guiDataAddMessageHook) bedrocktools::hooks::remove(g_guiDataAddMessageHook);
-  if (g_drawTextHook) bedrocktools::hooks::remove(g_drawTextHook);
-  if (g_drawDebugTextHook) bedrocktools::hooks::remove(g_drawDebugTextHook);
-  if (g_playerListReadHook) bedrocktools::hooks::remove(g_playerListReadHook);
+  if (g_guiDataAddMessageHook) bettertools::hooks::remove(g_guiDataAddMessageHook);
+  if (g_drawTextHook) bettertools::hooks::remove(g_drawTextHook);
+  if (g_drawDebugTextHook) bettertools::hooks::remove(g_drawDebugTextHook);
+  if (g_playerListReadHook) bettertools::hooks::remove(g_playerListReadHook);
   g_guiDataAddMessageHook = nullptr;
   g_drawTextHook = nullptr;
   g_drawDebugTextHook = nullptr;
@@ -625,15 +625,15 @@ void ChatHeadsModule::capturePlayerListPacket(const void *packet) {
   const auto packetAddress = reinterpret_cast<std::uintptr_t>(packet);
   const auto begin = *reinterpret_cast<const std::uintptr_t *>(
       packetAddress +
-      bedrocktools::sdk::offsets::PlayerListPacket::mEntriesBegin);
+      bettertools::sdk::offsets::PlayerListPacket::mEntriesBegin);
   const auto end = *reinterpret_cast<const std::uintptr_t *>(
       packetAddress +
-      bedrocktools::sdk::offsets::PlayerListPacket::mEntriesEnd);
+      bettertools::sdk::offsets::PlayerListPacket::mEntriesEnd);
   if (!begin || end < begin)
     return;
 
   const auto byteCount = end - begin;
-  constexpr auto stride = bedrocktools::sdk::offsets::PlayerListEntry::Size;
+  constexpr auto stride = bettertools::sdk::offsets::PlayerListEntry::Size;
   if (byteCount % stride != 0)
     return;
 
@@ -652,11 +652,11 @@ void ChatHeadsModule::capturePlayerListPacket(const void *packet) {
   for (std::size_t index = 0; index < count; ++index) {
     const auto entry = begin + index * stride;
     const auto variant = *reinterpret_cast<const std::int32_t *>(
-        entry + bedrocktools::sdk::offsets::PlayerListEntry::mVariantIndex);
-    if (variant != bedrocktools::sdk::offsets::PlayerListEntry::AddVariant)
+        entry + bettertools::sdk::offsets::PlayerListEntry::mVariantIndex);
+    if (variant != bettertools::sdk::offsets::PlayerListEntry::AddVariant)
       continue;
     const auto &name = *reinterpret_cast<const std::string *>(
-        entry + bedrocktools::sdk::offsets::PlayerListEntry::mName);
+        entry + bettertools::sdk::offsets::PlayerListEntry::mName);
     if (name.empty() || name.size() > 64)
       continue;
 
@@ -664,9 +664,9 @@ void ChatHeadsModule::capturePlayerListPacket(const void *packet) {
     player.name = name;
 
     if (const auto threadOwner = *reinterpret_cast<const std::uintptr_t *>(
-            entry + bedrocktools::sdk::offsets::PlayerListEntry::mSkin)) {
+            entry + bettertools::sdk::offsets::PlayerListEntry::mSkin)) {
       player.hasHead = extractChatHead(
-          bedrocktools::core::skin::fromImplementation(reinterpret_cast<const void*>(threadOwner)), player.pixels);
+          bettertools::core::skin::fromImplementation(reinterpret_cast<const void*>(threadOwner)), player.pixels);
     }
 
     captured.push_back(std::move(player));
@@ -711,14 +711,14 @@ void ChatHeadsModule::captureGuiMessage(const void *guiMessage) {
 
   const auto address = reinterpret_cast<std::uintptr_t>(guiMessage);
   const auto type = *reinterpret_cast<const std::int32_t *>(
-      address + bedrocktools::sdk::offsets::GuiMessage::Type);
+      address + bettertools::sdk::offsets::GuiMessage::Type);
   if (type < 1 || type > 8)
     return;
 
   const auto &fullString = *reinterpret_cast<const std::string *>(
-      address + bedrocktools::sdk::offsets::GuiMessage::FullString);
+      address + bettertools::sdk::offsets::GuiMessage::FullString);
   const auto &message = *reinterpret_cast<const std::string *>(
-      address + bedrocktools::sdk::offsets::GuiMessage::Message);
+      address + bettertools::sdk::offsets::GuiMessage::Message);
   if ((fullString.empty() && message.empty()) ||
       fullString.size() > MaxMessageLength ||
       message.size() > MaxMessageLength) {
@@ -726,8 +726,8 @@ void ChatHeadsModule::captureGuiMessage(const void *guiMessage) {
   }
 
   std::string filtered;
-  if (*reinterpret_cast<const std::uint8_t *>(address + bedrocktools::sdk::offsets::GuiMessage::FilteredFullStringPresent)) {
-    const auto &value = *reinterpret_cast<const std::string *>(address + bedrocktools::sdk::offsets::GuiMessage::FilteredFullString);
+  if (*reinterpret_cast<const std::uint8_t *>(address + bettertools::sdk::offsets::GuiMessage::FilteredFullStringPresent)) {
+    const auto &value = *reinterpret_cast<const std::string *>(address + bettertools::sdk::offsets::GuiMessage::FilteredFullString);
     if (value.size() <= MaxMessageLength) filtered = value;
   }
   ChatHeadsMessage captured{fullString, message, std::move(filtered)};
@@ -771,7 +771,7 @@ void ChatHeadsModule::refreshPlayersFromWorld(void *localPlayer) {
     return;
   m_refreshTicks = 0;
 
-  const auto* level = static_cast<const bedrocktools::sdk::Player*>(localPlayer)->level();
+  const auto* level = static_cast<const bettertools::sdk::Player*>(localPlayer)->level();
   const auto actors = level && g_getRuntimeActorList
       ? g_getRuntimeActorList(level) : std::vector<void*>{};
 
@@ -796,7 +796,7 @@ void ChatHeadsModule::refreshPlayersFromWorld(void *localPlayer) {
     if (player.aliases.empty())
       return;
 
-    if (!extractChatHead(bedrocktools::core::skin::fromPlayer(actor), player.pixels))
+    if (!extractChatHead(bettertools::core::skin::fromPlayer(actor), player.pixels))
       return;
     captured.push_back(std::move(player));
   };

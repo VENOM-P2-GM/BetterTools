@@ -1,10 +1,10 @@
 #include "skinstealer.hpp"
 #include "modules/ModuleRegistry.hpp"
 #include "core/SkinAccess.hpp"
-#include <bedrocktools/sdk/Offsets.hpp>
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/sdk/Memory.hpp>
-#include <bedrocktools/events/EventBus.hpp>
+#include <bettertools/sdk/Offsets.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/Memory.hpp>
+#include <bettertools/events/EventBus.hpp>
 #include "../../config/ConfigManager.hpp"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -42,16 +42,16 @@ static std::string stripColors(const std::string& input) {
 }
 
 static bool dumpSkin(void* player) {
-    const auto image = bedrocktools::core::skin::fromPlayer(player);
+    const auto image = bettertools::core::skin::fromPlayer(player);
     if (!image) return false;
 
     auto name = getNameTagFn ? stripColors(getNameTagFn(player)) : std::string{};
     if (name.empty()) name = "unknown_player";
     if (name.size() > 128) name.resize(128);
-    const auto configPath = bedrocktools::config::ConfigManager::get().getConfigPath();
+    const auto configPath = bettertools::config::ConfigManager::get().getConfigPath();
     const auto slash = configPath.find_last_of('/');
     const auto directory = slash != std::string::npos
-        ? configPath.substr(0, slash) : "/sdcard/games/BedrockTools";
+        ? configPath.substr(0, slash) : "/sdcard/games/BetterTools";
     const auto path = directory + "/" + name + "_skin.png";
     if (!stbi_write_png(path.c_str(), image.width, image.height, 4, image.pixels, image.width * 4)) return false;
     g_skinStealer->showStealMessage(name);
@@ -68,12 +68,12 @@ SkinStealerModule::~SkinStealerModule() {
 }
 
 void SkinStealerModule::onInit() {
-    using bedrocktools::memory::SignatureId;
-    using bedrocktools::memory::resolve;
+    using bettertools::memory::SignatureId;
+    using bettertools::memory::resolve;
     isPlayerFn = reinterpret_cast<ActorIsPlayerFn>(resolve(SignatureId::ActorIsPlayer));
     getNameTagFn = reinterpret_cast<ActorGetNameTagFn>(resolve(SignatureId::ActorGetNameTag));
 
-    bedrocktools::events::bus().subscribe<bedrocktools::events::AttackEvent>([](auto& event) {
+    bettertools::events::bus().subscribe<bettertools::events::AttackEvent>([](auto& event) {
         if (g_skinStealer && g_skinStealer->enabled && event.target &&
             isPlayerFn && isPlayerFn(event.target) && dumpSkin(event.target)) event.cancel();
     });

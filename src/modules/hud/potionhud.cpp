@@ -1,17 +1,17 @@
-#include <bedrocktools/sdk/render/HashedString.hpp>
+#include <bettertools/sdk/render/HashedString.hpp>
 #include "potionhud.hpp"
 #include "potionhud_assets.hpp"
 
 #include "core/memory/Hooks.hpp"
-#include <bedrocktools/memory/Signatures.hpp>
+#include <bettertools/memory/Signatures.hpp>
 #include "core/UiRenderPass.hpp"
 #include "core/RenderState.hpp"
 #include "core/GameHooks.hpp"
-#include <bedrocktools/events/EventBus.hpp>
+#include <bettertools/events/EventBus.hpp>
 #include "modules/ModuleRegistry.hpp"
-#include <bedrocktools/sdk/Offsets.hpp>
-#include <bedrocktools/sdk/input/MoveInput.hpp>
-#include <bedrocktools/sdk/world/MobEffects.hpp>
+#include <bettertools/sdk/Offsets.hpp>
+#include <bettertools/sdk/input/MoveInput.hpp>
+#include <bettertools/sdk/world/MobEffects.hpp>
 #include <pl/ModMenu.hpp>
 #include <pl/ModMenuConfig.hpp>
 
@@ -31,10 +31,10 @@ namespace {
 constexpr std::size_t MaxEffects = 64;
 constexpr float VanillaEffectSize = 16.0f;
 constexpr int WarningSeconds = 5;
-constexpr const char* InstantHealthImageId = "bedrocktools.potionhud.instant_health";
-constexpr const char* InstantDamageImageId = "bedrocktools.potionhud.instant_damage";
-constexpr const char* SaturationImageId = "bedrocktools.potionhud.saturation";
-constexpr const char* GenericPotionImageId = "bedrocktools.potionhud.generic";
+constexpr const char* InstantHealthImageId = "bettertools.potionhud.instant_health";
+constexpr const char* InstantDamageImageId = "bettertools.potionhud.instant_damage";
+constexpr const char* SaturationImageId = "bettertools.potionhud.saturation";
+constexpr const char* GenericPotionImageId = "bettertools.potionhud.generic";
 struct RectangleArea {
     float x0;
     float x1;
@@ -100,7 +100,7 @@ public:
     }
 };
 
-using bedrocktools::sdk::HashedString;
+using bettertools::sdk::HashedString;
 
 struct RawEffect {
     std::uint32_t id;
@@ -114,10 +114,10 @@ using HudMobEffectsRendererFn = void* (*)(void*, void*, void*, void*, int, void*
 HudMobEffectsRendererFn hudMobEffectsRendererOriginal = nullptr;
 PotionHudModule* moduleInstance = nullptr;
 bool renderPassReady = false;
-bedrocktools::hooks::Handle hudMobEffectsRendererHook = nullptr;
+bettertools::hooks::Handle hudMobEffectsRendererHook = nullptr;
 
 void* getLocalPlayer(void* client) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ClientInstanceGetLocalPlayer);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::ClientInstanceGetLocalPlayer);
     if (!client || !address) return nullptr;
     return reinterpret_cast<void* (*)(void*)>(address)(client);
 }
@@ -125,7 +125,7 @@ void* getLocalPlayer(void* client) {
 MobEffectsComponent* getMobEffects(void* player) {
     if (!player) return nullptr;
     auto* context = reinterpret_cast<EntityContext*>(
-        reinterpret_cast<std::uintptr_t>(player) + bedrocktools::sdk::offsets::Actor::mEntityContext);
+        reinterpret_cast<std::uintptr_t>(player) + bettertools::sdk::offsets::Actor::mEntityContext);
     return context->tryGetComponent<MobEffectsComponent>();
 }
 
@@ -156,7 +156,7 @@ bool copyEffects(MobEffectsComponent* component, std::vector<RawEffect>& out) {
 
 RectangleArea getFullClippingRectangle(void* context) {
     RectangleArea result{};
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextGetFullClippingRectangle);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextGetFullClippingRectangle);
     if (!context || !address) return result;
     using Fn = RectangleArea (*)(void*);
     return reinterpret_cast<Fn>(address)(context);
@@ -168,14 +168,14 @@ bool validRectangle(const RectangleArea& area) {
 }
 
 TexturePtr getTexture(void* context, const ResourceLocation& location) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextGetTexture);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextGetTexture);
     if (!context || !address) return {};
     using Fn = TexturePtr (*)(void*, const ResourceLocation&, bool);
     return reinterpret_cast<Fn>(address)(context, location, false);
 }
 
 void drawImage(void* context, const ClientTexture& texture, const UiVec2& position, const UiVec2& size) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextDrawImage);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextDrawImage);
     if (!context || !address) return;
     using Fn = void (*)(void*, const ClientTexture&, const UiVec2&, const UiVec2&, const UiVec2&, const UiVec2&, bool);
     static constexpr UiVec2 uv{0.0f, 0.0f};
@@ -185,7 +185,7 @@ void drawImage(void* context, const ClientTexture& texture, const UiVec2& positi
 }
 
 void flushImages(void* context) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextFlushImages);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextFlushImages);
     if (!context || !address) return;
     using Fn = void (*)(void*, const Color&, float, const HashedString&);
     static const HashedString material("ui_flush");
@@ -351,7 +351,7 @@ void* hudMobEffectsRendererDetour(void* renderer, void* context, void* client, v
 void renderPass(void* context, void*) {
     if (!moduleInstance || !moduleInstance->enabled || !context) return;
     void* client = *reinterpret_cast<void**>(static_cast<std::byte*>(context) +
-        bedrocktools::sdk::offsets::MinecraftUIRenderContext::mClient);
+        bettertools::sdk::offsets::MinecraftUIRenderContext::mClient);
     moduleInstance->renderNative(context, client);
 }
 
@@ -364,7 +364,7 @@ PotionHudModule::PotionHudModule()
 
 PotionHudModule::~PotionHudModule() {
     if (hudMobEffectsRendererHook) {
-        bedrocktools::hooks::remove(hudMobEffectsRendererHook);
+        bettertools::hooks::remove(hudMobEffectsRendererHook);
         hudMobEffectsRendererHook = nullptr;
         hudMobEffectsRendererOriginal = nullptr;
     }
@@ -372,8 +372,8 @@ PotionHudModule::~PotionHudModule() {
 }
 
 void PotionHudModule::onInit() {
-    renderPassReady = bedrocktools::core::uirender::subscribe(renderPass);
-    bedrocktools::events::bus().subscribe<bedrocktools::events::ClientInstanceUpdateEvent>([this](auto& event) {
+    renderPassReady = bettertools::core::uirender::subscribe(renderPass);
+    bettertools::events::bus().subscribe<bettertools::events::ClientInstanceUpdateEvent>([this](auto& event) {
         if (!enabled || !getLocalPlayer(event.clientInstance)) clearRuntime();
     });
     pl::modmenu::registerImage(InstantHealthImageId, potionhud_assets::InstantHealthPixels, potionhud_assets::InstantHealthWidth, potionhud_assets::InstantHealthHeight);
@@ -381,9 +381,9 @@ void PotionHudModule::onInit() {
     pl::modmenu::registerImage(SaturationImageId, potionhud_assets::SaturationPixels, potionhud_assets::SaturationWidth, potionhud_assets::SaturationHeight);
     pl::modmenu::registerImage(GenericPotionImageId, potionhud_assets::GenericPotionPixels, potionhud_assets::GenericPotionWidth, potionhud_assets::GenericPotionHeight);
 
-    const std::uintptr_t renderer = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::HudMobEffectsRendererRender);
+    const std::uintptr_t renderer = bettertools::memory::resolve(bettertools::memory::SignatureId::HudMobEffectsRendererRender);
     if (renderer && !hudMobEffectsRendererHook) {
-        hudMobEffectsRendererHook = bedrocktools::hooks::install(
+        hudMobEffectsRendererHook = bettertools::hooks::install(
             reinterpret_cast<void*>(renderer),
             reinterpret_cast<void*>(hudMobEffectsRendererDetour),
             reinterpret_cast<void**>(&hudMobEffectsRendererOriginal));
@@ -636,7 +636,7 @@ void PotionHudModule::submitEditorElement(const ConfigSnapshot& config, const st
     const std::size_t count = std::max<std::size_t>(1, effects.size());
 
     pl::modmenu::HudEditorElement element;
-    element.elementId = "bedrocktools.potionhud.effects";
+    element.elementId = "bettertools.potionhud.effects";
     element.displayName = "PotionHUD";
     element.positionKeyX = "hudPosX";
     element.positionKeyY = "hudPosY";
@@ -687,8 +687,8 @@ bool PotionHudModule::renderNative(void* context, void* client) {
     const float rowStride = rowHeight * std::max(0.25f, config.spacing);
 
     void* screen = *reinterpret_cast<void**>(static_cast<std::byte*>(context) +
-        bedrocktools::sdk::offsets::ShulkerPreview::MinecraftUIRenderContextScreenContext);
-    bedrocktools::core::ScopedShaderColor shaderColor(screen);
+        bettertools::sdk::offsets::ShulkerPreview::MinecraftUIRenderContextScreenContext);
+    bettertools::core::ScopedShaderColor shaderColor(screen);
     if (!shaderColor) return fail();
 
     for (std::size_t row = 0; row < effects.size(); ++row) {

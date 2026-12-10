@@ -33,7 +33,7 @@ def build_manifest(values: dict[str, str]) -> dict[str, object]:
         "description": values["Description"],
         "version": values["Version"],
         "minecraft_versions": ["1.26.7x.x"],
-        "entry": "libBedrockTools.so",
+        "entry": "libBetterTools.so",
         "icon": "icon.png",
         "overwrite_files": ["icon.png", "resources/minecraft.ttf"],
         "overwrite_folders": [],
@@ -42,7 +42,7 @@ def build_manifest(values: dict[str, str]) -> dict[str, object]:
 
 def write_package(library: Path, icon: Path, font: Path, version_header: Path, output: Path) -> None:
     files = {
-        "libBedrockTools.so": library,
+        "libBetterTools.so": library,
         "icon.png": icon,
         "resources/minecraft.ttf": font,
     }

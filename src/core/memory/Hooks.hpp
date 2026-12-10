@@ -6,7 +6,7 @@
 #include <new>
 #include <pl/memory/Hook.hpp>
 
-namespace bedrocktools::hooks {
+namespace bettertools::hooks {
 
 using LibraryHandle = void*;
 

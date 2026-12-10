@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace bedrocktools::core::preview {
+namespace bettertools::core::preview {
 
 struct Selection {
     void* stack = nullptr;

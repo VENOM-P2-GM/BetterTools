@@ -1,4 +1,4 @@
-#include <bedrocktools/sdk/render/HashedString.hpp>
+#include <bettertools/sdk/render/HashedString.hpp>
 #include "armorhud.hpp"
 #include "core/ItemAccess.hpp"
 
@@ -6,10 +6,10 @@
 #include "core/UiRenderPass.hpp"
 #include "modules/ModuleRegistry.hpp"
 
-#include <bedrocktools/sdk/world/ActorEquipment.hpp>
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/sdk/Offsets.hpp>
-#include <bedrocktools/sdk/input/EntityStorage.hpp>
+#include <bettertools/sdk/world/ActorEquipment.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/Offsets.hpp>
+#include <bettertools/sdk/input/EntityStorage.hpp>
 #include <pl/ModMenuConfig.hpp>
 
 #include <algorithm>
@@ -25,8 +25,8 @@
 namespace {
 
 constexpr std::size_t SlotCount = 6;
-constexpr std::size_t FillingContainerItemsOffset = bedrocktools::sdk::offsets::Inventory::FillingContainerItems;
-constexpr std::size_t ItemStackSize = bedrocktools::sdk::offsets::Inventory::ItemStackSize;
+constexpr std::size_t FillingContainerItemsOffset = bettertools::sdk::offsets::Inventory::FillingContainerItems;
+constexpr std::size_t ItemStackSize = bettertools::sdk::offsets::Inventory::ItemStackSize;
 constexpr std::size_t MaxContainerSlots = 64;
 constexpr float VanillaItemSize = 16.0f;
 constexpr float HotbarCellWidth = 20.0f;
@@ -100,7 +100,7 @@ public:
     }
 };
 
-using bedrocktools::sdk::HashedString;
+using bettertools::sdk::HashedString;
 
 using BaseActorRenderContextCtorFn = void (*)(void*, void*, void*, void*);
 struct NbtTreeKey {
@@ -121,12 +121,12 @@ ItemRendererRenderGuiItemNewFn itemRendererRenderGuiItemNew = nullptr;
 ArmorHudModule* moduleInstance = nullptr;
 
 constexpr std::array<const char*, SlotCount> HudElementIds{
-    "bedrocktools.armorhud.helmet",
-    "bedrocktools.armorhud.chestplate",
-    "bedrocktools.armorhud.leggings",
-    "bedrocktools.armorhud.boots",
-    "bedrocktools.armorhud.offhand",
-    "bedrocktools.armorhud.mainhand"
+    "bettertools.armorhud.helmet",
+    "bettertools.armorhud.chestplate",
+    "bettertools.armorhud.leggings",
+    "bettertools.armorhud.boots",
+    "bettertools.armorhud.offhand",
+    "bettertools.armorhud.mainhand"
 };
 
 constexpr std::array<const char*, SlotCount> HudElementNames{
@@ -142,48 +142,48 @@ constexpr std::array<const char*, SlotCount> HudYKeys{
 };
 
 void* getLocalPlayer(void* client) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ClientInstanceGetLocalPlayer);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::ClientInstanceGetLocalPlayer);
     if (!client || !address) return nullptr;
     return reinterpret_cast<void* (*)(void*)>(address)(client);
 }
 
 void* getCarriedItem(void* player) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::PlayerGetCarriedItem);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::PlayerGetCarriedItem);
     if (!player || !address) return nullptr;
     return reinterpret_cast<void* (*)(void*)>(address)(player);
 }
 
 void* getMinecraftGame(void* client) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ClientInstanceGetMinecraftGame);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::ClientInstanceGetMinecraftGame);
     return client && address ? reinterpret_cast<void* (*)(void*)>(address)(client) : nullptr;
 }
 
 void* getStackItem(void* stack) {
     if (!stack) return nullptr;
-    void* counter = *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(stack) + bedrocktools::sdk::offsets::ShulkerPreview::ItemStackBaseItem);
+    void* counter = *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(stack) + bettertools::sdk::offsets::ShulkerPreview::ItemStackBaseItem);
     if (!counter) return nullptr;
-    return *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(counter) + bedrocktools::sdk::offsets::ShulkerPreview::SharedCounterPointer);
+    return *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(counter) + bettertools::sdk::offsets::ShulkerPreview::SharedCounterPointer);
 }
 
 
 
 RectangleArea getFullClippingRectangle(void* context) {
     RectangleArea result{};
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextGetFullClippingRectangle);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextGetFullClippingRectangle);
     if (!context || !address) return result;
     using Fn = RectangleArea (*)(void*);
     return reinterpret_cast<Fn>(address)(context);
 }
 
 TexturePtr getTexture(void* context, const ResourceLocation& location) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextGetTexture);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextGetTexture);
     if (!context || !address) return {};
     using Fn = TexturePtr (*)(void*, const ResourceLocation&, bool);
     return reinterpret_cast<Fn>(address)(context, location, false);
 }
 
 void drawImage(void* context, const ClientTexture& texture, const UiVec2& position, const UiVec2& size) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextDrawImage);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextDrawImage);
     if (!context || !address) return;
     using Fn = void (*)(void*, const ClientTexture&, const UiVec2&, const UiVec2&, const UiVec2&, const UiVec2&, bool);
     static constexpr UiVec2 uv{0.0f, 0.0f};
@@ -193,7 +193,7 @@ void drawImage(void* context, const ClientTexture& texture, const UiVec2& positi
 }
 
 void flushImages(void* context) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextFlushImages);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextFlushImages);
     if (!context || !address) return;
     using Fn = void (*)(void*, const Color&, float, const HashedString&);
     static const HashedString material("ui_flush");
@@ -203,17 +203,17 @@ void flushImages(void* context) {
 
 void setHudOpacity(void* context, float opacity) {
     if (!context) return;
-    void* screenContext = *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(context) + bedrocktools::sdk::offsets::ShulkerPreview::MinecraftUIRenderContextScreenContext);
+    void* screenContext = *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(context) + bettertools::sdk::offsets::ShulkerPreview::MinecraftUIRenderContextScreenContext);
     if (!screenContext) return;
-    auto* constantBuffers = *reinterpret_cast<std::byte**>(reinterpret_cast<std::byte*>(screenContext) + bedrocktools::sdk::offsets::ScreenContext::mActorShaderConstants);
+    auto* constantBuffers = *reinterpret_cast<std::byte**>(reinterpret_cast<std::byte*>(screenContext) + bettertools::sdk::offsets::ScreenContext::mActorShaderConstants);
     if (!constantBuffers) return;
-    auto* shaderConstantBuffer = *reinterpret_cast<std::byte**>(constantBuffers + bedrocktools::sdk::offsets::ActorShaderConstants::mHudOpacity);
+    auto* shaderConstantBuffer = *reinterpret_cast<std::byte**>(constantBuffers + bettertools::sdk::offsets::ActorShaderConstants::mHudOpacity);
     if (!shaderConstantBuffer) return;
-    auto* opacityPtr = *reinterpret_cast<float**>(shaderConstantBuffer + bedrocktools::sdk::offsets::ShaderConstant::mData);
+    auto* opacityPtr = *reinterpret_cast<float**>(shaderConstantBuffer + bettertools::sdk::offsets::ShaderConstant::mData);
     if (!opacityPtr) return;
     if (*opacityPtr != opacity) {
         *opacityPtr = opacity;
-        *reinterpret_cast<std::uint8_t*>(shaderConstantBuffer + bedrocktools::sdk::offsets::ShaderConstant::mDirty) = 1;
+        *reinterpret_cast<std::uint8_t*>(shaderConstantBuffer + bettertools::sdk::offsets::ShaderConstant::mDirty) = 1;
     }
 }
 
@@ -234,7 +234,7 @@ bool validRectangle(const RectangleArea& area) {
 }
 
 void destroyBaseActorRenderContext(void* context) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::BaseActorRenderContextDtor);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::BaseActorRenderContextDtor);
     if (context && address) reinterpret_cast<void (*)(void*)>(address)(context);
 }
 
@@ -256,39 +256,39 @@ int getStackDamage(void* stack) {
 
     auto* stackBytes = reinterpret_cast<std::byte*>(stack);
     void* compound = *reinterpret_cast<void**>(
-        stackBytes + bedrocktools::sdk::offsets::ShulkerPreview::ItemStackBaseUserData);
+        stackBytes + bettertools::sdk::offsets::ShulkerPreview::ItemStackBaseUserData);
     if (!compound) return 0;
 
     NbtTreeKey key{"Damage", 6};
     auto* compoundBytes = reinterpret_cast<std::byte*>(compound);
-    void* treeRoot = compoundBytes + bedrocktools::sdk::offsets::ShulkerPreview::CompoundTagTreeRoot;
-    void* treeEnd = compoundBytes + bedrocktools::sdk::offsets::ShulkerPreview::CompoundTagTreeEnd;
+    void* treeRoot = compoundBytes + bettertools::sdk::offsets::ShulkerPreview::CompoundTagTreeRoot;
+    void* treeEnd = compoundBytes + bettertools::sdk::offsets::ShulkerPreview::CompoundTagTreeEnd;
     void* node = nbtTreeFind(treeRoot, &key);
     if (!node || node == treeEnd) return 0;
 
     auto* nodeBytes = reinterpret_cast<std::byte*>(node);
     const auto type = *reinterpret_cast<const std::uint32_t*>(
-        nodeBytes + bedrocktools::sdk::offsets::ShulkerPreview::NbtNodeType);
+        nodeBytes + bettertools::sdk::offsets::ShulkerPreview::NbtNodeType);
     if (type != 3) return 0;
 
     const auto damage = *reinterpret_cast<const std::int32_t*>(
-        nodeBytes + bedrocktools::sdk::offsets::ShulkerPreview::NbtNodeNumericValue);
+        nodeBytes + bettertools::sdk::offsets::ShulkerPreview::NbtNodeNumericValue);
     return std::max(0, static_cast<int>(damage));
 }
 
 std::array<void*, SlotCount> getHudStacks(void* player) {
     std::array<void*, SlotCount> stacks{};
     stacks[5] = getCarriedItem(player);
-    auto* context = static_cast<std::byte*>(player) + bedrocktools::sdk::offsets::Actor::mEntityContext;
-    const auto* equipment = bedrocktools::sdk::EntityStorageView(context).component<ActorEquipmentComponent>(
-        bedrocktools::sdk::offsets::ActorEquipment::ComponentId);
+    auto* context = static_cast<std::byte*>(player) + bettertools::sdk::offsets::Actor::mEntityContext;
+    const auto* equipment = bettertools::sdk::EntityStorageView(context).component<ActorEquipmentComponent>(
+        bettertools::sdk::offsets::ActorEquipment::ComponentId);
     if (!equipment) return stacks;
     for (std::size_t slot = 0; slot < 4; ++slot) {
         stacks[slot] = containerStack(equipment->armorContainer, slot);
     }
     using GetOffhandFn = void* (*)(void*);
     const auto getOffhand = reinterpret_cast<GetOffhandFn>(
-        bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ActorGetOffhandSlot));
+        bettertools::memory::resolve(bettertools::memory::SignatureId::ActorGetOffhandSlot));
     if (getOffhand && equipment->hand) stacks[4] = getOffhand(player);
     return stacks;
 }
@@ -306,8 +306,8 @@ std::uint32_t parseColor(const std::string& value) {
 
 void renderPass(void* context, void*) {
     if (!moduleInstance || !moduleInstance->enabled || !context) return;
-    auto* client = bedrocktools::sdk::field<void*>(context, bedrocktools::sdk::offsets::MinecraftUIRenderContext::mClient);
-    if (client && client == bedrocktools::core::gamehooks::clientInstance()) moduleInstance->renderNative(context, client);
+    auto* client = bettertools::sdk::field<void*>(context, bettertools::sdk::offsets::MinecraftUIRenderContext::mClient);
+    if (client && client == bettertools::core::gamehooks::clientInstance()) moduleInstance->renderNative(context, client);
 }
 
 }
@@ -323,15 +323,15 @@ ArmorHudModule::~ArmorHudModule() {
 
 void ArmorHudModule::onInit() {
     baseActorRenderContextCtor = reinterpret_cast<BaseActorRenderContextCtorFn>(
-        bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::BaseActorRenderContextCtor));
+        bettertools::memory::resolve(bettertools::memory::SignatureId::BaseActorRenderContextCtor));
     nbtTreeFind = reinterpret_cast<NbtTreeFindFn>(
-        bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::NbtTreeFind));
+        bettertools::memory::resolve(bettertools::memory::SignatureId::NbtTreeFind));
     itemStackBaseGetRawNameId = reinterpret_cast<ItemStackBaseGetRawNameIdFn>(
-        bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ItemStackBaseGetRawNameId));
+        bettertools::memory::resolve(bettertools::memory::SignatureId::ItemStackBaseGetRawNameId));
     itemRendererRenderGuiItemNew = reinterpret_cast<ItemRendererRenderGuiItemNewFn>(
-        bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ItemRendererRenderGuiItemNew));
+        bettertools::memory::resolve(bettertools::memory::SignatureId::ItemRendererRenderGuiItemNew));
 
-    bedrocktools::core::uirender::subscribe(renderPass);
+    bettertools::core::uirender::subscribe(renderPass);
 }
 
 void ArmorHudModule::onMenuRegistered() {
@@ -552,16 +552,16 @@ void ArmorHudModule::renderNative(void* context, void* client) {
         surface = {full.x1 - full.x0, full.y1 - full.y0};
     }
 
-    alignas(16) std::byte baseActorRenderContext[bedrocktools::sdk::offsets::ShulkerPreview::BaseActorRenderContextStorageSize]{};
+    alignas(16) std::byte baseActorRenderContext[bettertools::sdk::offsets::ShulkerPreview::BaseActorRenderContextStorageSize]{};
     void* itemRenderer = nullptr;
     bool contextConstructed = false;
     if (canRender) {
-        void* screenContext = *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(context) + bedrocktools::sdk::offsets::ShulkerPreview::MinecraftUIRenderContextScreenContext);
+        void* screenContext = *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(context) + bettertools::sdk::offsets::ShulkerPreview::MinecraftUIRenderContextScreenContext);
         void* game = getMinecraftGame(client);
         if (screenContext && game) {
             baseActorRenderContextCtor(baseActorRenderContext, screenContext, client, game);
             contextConstructed = true;
-            itemRenderer = *reinterpret_cast<void**>(baseActorRenderContext + bedrocktools::sdk::offsets::ShulkerPreview::BaseActorRenderContextItemRenderer);
+            itemRenderer = *reinterpret_cast<void**>(baseActorRenderContext + bettertools::sdk::offsets::ShulkerPreview::BaseActorRenderContextItemRenderer);
         }
     }
 
@@ -616,7 +616,7 @@ void ArmorHudModule::renderNative(void* context, void* client) {
             const float iconSize = std::max(1.0f, std::min(width, height));
             if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(iconSize)) continue;
 
-            const unsigned int animationFrame = bedrocktools::core::itemAnimationFrame(item, localPlayer, stack);
+            const unsigned int animationFrame = bettertools::core::itemAnimationFrame(item, localPlayer, stack);
             itemRendererRenderGuiItemNew(
                 itemRenderer,
                 baseActorRenderContext,
@@ -643,7 +643,7 @@ void ArmorHudModule::renderNative(void* context, void* client) {
         int maxDamage = 0;
         if (hasItem) {
             damage = std::max(0, getStackDamage(stack));
-            maxDamage = std::max(0, static_cast<int>(bedrocktools::core::itemStackMaxDamage(stack)));
+            maxDamage = std::max(0, static_cast<int>(bettertools::core::itemStackMaxDamage(stack)));
         }
         m_runtime[i].hasItem.store(hasItem, std::memory_order_release);
         m_runtime[i].damage.store(damage, std::memory_order_release);
@@ -659,7 +659,7 @@ void ArmorHudModule::renderNative(void* context, void* client) {
         const float iconSize = std::max(1.0f, std::min(width, height));
         if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(iconSize)) continue;
 
-        const unsigned int animationFrame = bedrocktools::core::itemAnimationFrame(item, localPlayer, stack);
+        const unsigned int animationFrame = bettertools::core::itemAnimationFrame(item, localPlayer, stack);
         itemRendererRenderGuiItemNew(
             itemRenderer,
             baseActorRenderContext,
