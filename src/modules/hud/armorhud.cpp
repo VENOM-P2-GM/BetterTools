@@ -38,19 +38,12 @@ constexpr float HotbarItemInsetY = 3.0f;
 constexpr const char* HotbarTexturePath = "textures/ui/hotbar_1";
 
 using BaseActorRenderContextCtorFn = void (*)(void*, void*, void*, void*);
-struct NbtTreeKey {
-    const char* data;
-    std::size_t len;
-};
-
-using NbtTreeFindFn = void* (*)(void*, const NbtTreeKey*);
 using ItemStackBaseGetRawNameIdFn = std::string (*)(void*);
 using ItemRendererRenderGuiItemNewFn = void (*)(
     void*, void*, void*, unsigned int, bool, unsigned int,
     float, float, float, float, float);
 
 BaseActorRenderContextCtorFn baseActorRenderContextCtor = nullptr;
-NbtTreeFindFn nbtTreeFind = nullptr;
 ItemStackBaseGetRawNameIdFn itemStackBaseGetRawNameId = nullptr;
 ItemRendererRenderGuiItemNewFn itemRendererRenderGuiItemNew = nullptr;
 ArmorHudModule* moduleInstance = nullptr;
@@ -123,31 +116,6 @@ void* containerStack(void* container, std::size_t slot) {
     return reinterpret_cast<void*>(begin + slot * ItemStackSize);
 }
 
-int getStackDamage(void* stack) {
-    if (!stack || !nbtTreeFind) return 0;
-
-    auto* stackBytes = reinterpret_cast<std::byte*>(stack);
-    void* compound = *reinterpret_cast<void**>(
-        stackBytes + bettertools::sdk::offsets::ShulkerPreview::ItemStackBaseUserData);
-    if (!compound) return 0;
-
-    NbtTreeKey key{"Damage", 6};
-    auto* compoundBytes = reinterpret_cast<std::byte*>(compound);
-    void* treeRoot = compoundBytes + bettertools::sdk::offsets::ShulkerPreview::CompoundTagTreeRoot;
-    void* treeEnd = compoundBytes + bettertools::sdk::offsets::ShulkerPreview::CompoundTagTreeEnd;
-    void* node = nbtTreeFind(treeRoot, &key);
-    if (!node || node == treeEnd) return 0;
-
-    auto* nodeBytes = reinterpret_cast<std::byte*>(node);
-    const auto type = *reinterpret_cast<const std::uint32_t*>(
-        nodeBytes + bettertools::sdk::offsets::ShulkerPreview::NbtNodeType);
-    if (type != 3) return 0;
-
-    const auto damage = *reinterpret_cast<const std::int32_t*>(
-        nodeBytes + bettertools::sdk::offsets::ShulkerPreview::NbtNodeNumericValue);
-    return std::max(0, static_cast<int>(damage));
-}
-
 std::array<void*, SlotCount> getHudStacks(void* player) {
     std::array<void*, SlotCount> stacks{};
     stacks[5] = getCarriedItem(player);
@@ -196,8 +164,6 @@ ArmorHudModule::~ArmorHudModule() {
 void ArmorHudModule::onInit() {
     baseActorRenderContextCtor = reinterpret_cast<BaseActorRenderContextCtorFn>(
         bettertools::memory::resolve(bettertools::memory::SignatureId::BaseActorRenderContextCtor));
-    nbtTreeFind = reinterpret_cast<NbtTreeFindFn>(
-        bettertools::memory::resolve(bettertools::memory::SignatureId::NbtTreeFind));
     itemStackBaseGetRawNameId = reinterpret_cast<ItemStackBaseGetRawNameIdFn>(
         bettertools::memory::resolve(bettertools::memory::SignatureId::ItemStackBaseGetRawNameId));
     itemRendererRenderGuiItemNew = reinterpret_cast<ItemRendererRenderGuiItemNewFn>(
@@ -514,7 +480,7 @@ void ArmorHudModule::renderNative(void* context, void* client) {
         int damage = 0;
         int maxDamage = 0;
         if (hasItem) {
-            damage = std::max(0, getStackDamage(stack));
+            damage = std::max(0, bettertools::core::itemStackDamage(stack));
             maxDamage = std::max(0, static_cast<int>(bettertools::core::itemStackMaxDamage(stack)));
         }
         m_runtime[i].hasItem.store(hasItem, std::memory_order_release);
