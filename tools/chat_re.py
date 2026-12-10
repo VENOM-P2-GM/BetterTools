@@ -1,30 +1,21 @@
 #!/usr/bin/env python3
-"""Static analysis for the signed-chat path in libminecraftpe.so.
+"""Locate the signed-chat path in libminecraftpe.so (v2).
 
 Run it in Google Colab:
 
+    !pip install -q capstone
     from google.colab import drive
     drive.mount('/content/drive')
     exec(open('/content/drive/MyDrive/chat_re.py').read())
 
-What it does:
+Version 1 looked for the vtable through `getId()`, which found the thunk but
+no vtable slot: in this build `getId()` is not the entry the vtable is keyed
+on. Version 2 walks the other way, starting from the type_info name:
 
-1. Prints the RTTI type names that mention "Chat", so the class names the
-   binary was built with are visible.
-2. Finds `getId()` for TextPacket (9) and ChatPacket (361) by their
-   `mov w0, #id ; ret` pattern, which is how every packet class exposes its
-   id.
-3. Finds the vtable slot that points at each `getId()` and walks back to the
-   vtable start (the entry right before it points at the type_info, whose
-   name is printed for confirmation).
-4. Finds the code that loads the vtable address (ADRP+ADD): the packet
-   constructor(s).
-5. Finds every BL that calls those constructors: the packet factory and, for
-   ChatPacket, the routine that sends player chat.
-6. Disassembles the first instructions of each caller and lists the strings
-   (ADRP+ADD to .rodata) the caller references, which names the function.
+    "ChatPacket" string -> type_info -> vtable -> constructor -> callers
 
-Everything is printed as a compact report; nothing is written to disk.
+and reports the strings each caller references, which is what names the
+routine that actually signs and sends player chat.
 """
 
 import os
@@ -34,14 +25,15 @@ import subprocess
 import sys
 
 SO_PATH = os.environ.get("SO_PATH", "/content/drive/MyDrive/libminecraftpe.so")
+REPORT_PATH = os.environ.get("REPORT_PATH", "/content/drive/MyDrive/chat_re_report2.txt")
 
 try:
     import numpy as np
-except ImportError:  # pragma: no cover - Colab always ships numpy
+except ImportError:  # Colab always ships numpy
     np = None
 
-TEXT_PACKET_ID = 9
-CHAT_PACKET_ID = 361
+TARGETS = ("ChatPacket",)
+DATA_SECTIONS = (".data.rel.ro", ".data.rel.ro.local", ".data", ".rodata")
 
 
 # --------------------------------------------------------------------------
@@ -50,8 +42,7 @@ CHAT_PACKET_ID = 361
 
 def read_sections(path):
     out = subprocess.getoutput("readelf -S -W %r" % path)
-    sections = {}
-    order = []
+    sections, order = {}, []
     for line in out.splitlines():
         m = re.match(
             r"\s*\[\s*\d+\]\s+(\S+)\s+(\S+)\s+([0-9a-fA-F]+)\s+([0-9a-fA-F]+)\s+([0-9a-fA-F]+)",
@@ -81,50 +72,26 @@ def va_to_off(sections, order, va):
     return None, None
 
 
-def cstring(blob, off, limit=96):
+def cstring(blob, off, limit=120):
     end = blob.find(b"\x00", off, off + limit)
     if end < 0:
         return None
     raw = blob[off:end]
-    if len(raw) < 4 or any(b < 0x20 or b > 0x7E for b in raw):
+    if len(raw) < 3 or any(b < 0x20 or b > 0x7E for b in raw):
         return None
     return raw.decode("ascii", "replace")
 
 
-def find_vtable(blob, sections, order, slot_off):
-    """Walks back from a vtable slot to its header.
-
-    Itanium layout: [-2] offset-to-top, [-1] type_info*, [0..] slots. The
-    type_info pointer is the only entry that lands outside .text and whose
-    second word resolves to a printable name, so that is what is looked for.
-    """
-    for back in range(8, 0x400, 8):
-        header = slot_off - back
-        if header < 0:
-            break
-        offset_to_top = struct.unpack_from("<Q", blob, header)[0]
-        if offset_to_top != 0:
-            continue
-        typeinfo_va = struct.unpack_from("<Q", blob, header + 8)[0]
-        ti_off, ti_sec = va_to_off(sections, order, typeinfo_va)
-        if ti_off is None or not ti_sec.startswith(".data"):
-            continue
-        name_ptr = struct.unpack_from("<Q", blob, ti_off + 8)[0]
-        name_off, _ = va_to_off(sections, order, name_ptr)
-        if name_off is None:
-            continue
-        raw = cstring(blob, name_off)
-        if not raw:
-            continue
-        vt_va, _ = off_to_va(sections, order, header + 0x10)
-        return vt_va, typeinfo_va, (demangle(raw[1:]) if raw.startswith("N") else raw)
-    return None, None, None
+def string_start(off, back=200):
+    """Start of the printable run that contains off."""
+    start = off
+    while start > 0 and off - start < back and 0x20 <= BLOB[start - 1] <= 0x7E:
+        start -= 1
+    return start
 
 
 def demangle(name):
-    """Small Itanium demangler for the type names we care about."""
-    out = []
-    i = 0
+    out, i = [], 0
     while i < len(name):
         if name[i].isdigit():
             j = i
@@ -140,40 +107,60 @@ def demangle(name):
     return "::".join(part for part in out if part)
 
 
+def in_sections(sections, order, needle, limit=40, sections_to_scan=DATA_SECTIONS):
+    """File offsets of a byte pattern inside the given sections."""
+    hits = []
+    for name in sections_to_scan:
+        if name not in sections:
+            continue
+        _addr, off, size = sections[name]
+        pos = off
+        while len(hits) < limit:
+            i = blob_find(needle, pos, off + size)
+            if i < 0:
+                break
+            hits.append(i)
+            pos = i + 1
+    return hits
+
+
+BLOB = b""
+
+
+def blob_find(needle, start, end):
+    return BLOB.find(needle, start, end)
+
+
+def pointers_to(sections, order, va, limit=40):
+    """Every 8-byte little-endian value equal to va inside the data sections."""
+    out = []
+    for name in DATA_SECTIONS:
+        if name not in sections:
+            continue
+        _addr, off, size = sections[name]
+        pos = off
+        while len(out) < limit:
+            i = blob_find(struct.pack("<Q", va), pos, off + size)
+            if i < 0:
+                break
+            out.append(i)
+            pos = i + 1
+    return out
+
+
 # --------------------------------------------------------------------------
-# ARM64 scanning (vectorised, the .text section is ~200 MB)
+# ARM64 helpers
 # --------------------------------------------------------------------------
 
 class Arm64Text:
-    def __init__(self, blob, sections, order):
+    def __init__(self, blob, sections):
         self.blob = blob
-        self.sections = sections
-        self.order = order
         self.va, self.off, self.size = sections[".text"]
         raw = blob[self.off:self.off + self.size]
         raw = raw[: len(raw) // 4 * 4]
         self.words = np.frombuffer(raw, dtype="<u4") if np is not None else None
 
-    def find_pattern(self, needle):
-        """Returns the virtual addresses of a raw byte pattern in .text."""
-        hits = []
-        pos = self.off
-        while True:
-            i = self.blob.find(needle, pos, self.off + self.size)
-            if i < 0:
-                break
-            hits.append(self.va + (i - self.off))
-            pos = i + 1
-        return hits
-
-    def packet_id_functions(self, packet_id):
-        """`mov w0, #id ; ret` - every packet class exposes getId this way."""
-        mov = struct.pack("<I", 0x52800000 | ((packet_id & 0xFFFF) << 5))
-        ret = struct.pack("<I", 0xD65F03C0)
-        return self.find_pattern(mov + ret)
-
     def xrefs_to(self, target_va):
-        """ADRP+ADD pairs that materialise target_va."""
         w = self.words
         if w is None:
             return []
@@ -184,11 +171,9 @@ class Arm64Text:
         w2 = w[idx + 1]
         rd = w1 & 0x1F
         ok = ((w2 & 0xFF800000) == 0x91000000) & ((w2 & 0x1F) == rd) & (((w2 >> 5) & 0x1F) == rd)
-        idx = idx[ok]
+        idx, w1, w2 = idx[ok], w1[ok], w2[ok]
         if idx.size == 0:
             return []
-        w1 = w1[ok]
-        w2 = w2[ok]
         imm = (((w1 >> 5) & 0x7FFFF).astype(np.int64) << 2) | ((w1 >> 29) & 0x3)
         imm = np.where(imm >= (1 << 20), imm - (1 << 21), imm)
         pc = idx.astype(np.int64) * 4 + self.va
@@ -197,7 +182,6 @@ class Arm64Text:
         return [int(x) for x in pc[addr == target_va]]
 
     def calls_to(self, target_va):
-        """BL instructions that branch to target_va."""
         w = self.words
         if w is None:
             return []
@@ -209,8 +193,7 @@ class Arm64Text:
         src = idx.astype(np.int64) * 4 + self.va
         return [int(x) for x in src[(src + off * 4) == target_va]]
 
-    def func_start(self, va, window=0x4000):
-        """Nearest preceding prologue (`stp x29, x30, [sp, #-n]!`)."""
+    def func_start(self, va, window=0x8000):
         pos = va - 4
         limit = max(self.va, va - window)
         while pos >= limit:
@@ -220,14 +203,20 @@ class Arm64Text:
             pos -= 4
         return None
 
-    def words_at(self, va, count):
-        pos = self.off + (va - self.va)
-        return struct.unpack_from("<%dI" % count, self.blob, pos)
+    def packet_id_functions(self, packet_id):
+        mov = struct.pack("<I", 0x52800000 | ((packet_id & 0xFFFF) << 5))
+        pattern = mov + struct.pack("<I", 0xD65F03C0)
+        hits, pos = [], self.off
+        while True:
+            i = BLOB.find(pattern, pos, self.off + self.size)
+            if i < 0:
+                return hits
+            hits.append(self.va + (i - self.off))
+            pos = i + 1
 
     def string_ref(self, va):
-        """Resolves an ADRP+ADD pair at va into a printable string."""
         try:
-            w1, w2 = self.words_at(va, 2)
+            w1, w2 = struct.unpack_from("<2I", self.blob, self.off + (va - self.va))
         except struct.error:
             return None
         if (w1 & 0x9F000000) != 0x90000000:
@@ -240,19 +229,17 @@ class Arm64Text:
             imm -= 1 << 21
         page = ((va + 4) & ~0xFFF) + (imm << 12)
         addr = page + ((w2 >> 10) & 0xFFF)
-        off, _name = va_to_off(self.sections, self.order, addr)
+        off, _name = va_to_off(SECTIONS, ORDER, addr)
         if off is None:
             return None
         return cstring(self.blob, off)
 
 
-# --------------------------------------------------------------------------
+SECTIONS, ORDER = {}, []
+
 
 class Tee:
-    """Mirrors stdout into a file so the report survives a truncated console."""
-
     def __init__(self, path):
-        self.path = path
         self.file = open(path, "w", encoding="utf-8")
         self.out = sys.stdout
 
@@ -266,170 +253,179 @@ class Tee:
 
 
 def report(title):
-    print("\n" + "=" * 70)
+    print("\n" + "=" * 72)
     print(title)
-    print("=" * 70)
+    print("=" * 72)
 
 
 def main():
+    global BLOB, SECTIONS, ORDER
     if not os.path.exists(SO_PATH):
         print("missing file:", SO_PATH)
         return
 
-    report_path = os.environ.get("REPORT_PATH", "/content/drive/MyDrive/chat_re_report.txt")
-    global _TEE
+    SECTIONS, ORDER = read_sections(SO_PATH)
     try:
-        _TEE = Tee(report_path)
-        sys.stdout = _TEE
-        print("report also written to", report_path)
+        sys.stdout = Tee(REPORT_PATH)
+        print("report also written to", REPORT_PATH)
     except OSError:
-        _TEE = None
+        pass
 
-    sections, order = read_sections(SO_PATH)
-    print("file      :", SO_PATH, "(%d bytes)" % os.path.getsize(SO_PATH))
+    print("file :", SO_PATH, "(%d bytes)" % os.path.getsize(SO_PATH))
     for name in (".text", ".rodata", ".data.rel.ro", ".data.rel.ro.local"):
-        if name in sections:
-            addr, off, size = sections[name]
+        if name in SECTIONS:
+            addr, off, size = SECTIONS[name]
             print("%-18s VA 0x%x  file 0x%x  size 0x%x" % (name, addr, off, size))
 
-    blob = open(SO_PATH, "rb").read()
-    text = Arm64Text(blob, sections, order)
+    BLOB = open(SO_PATH, "rb").read()
+    text = Arm64Text(BLOB, SECTIONS)
 
-    # ---- 1. chat-related type names -------------------------------------
-    report("1. type names containing 'Chat'")
-    ro_addr, ro_off, ro_size = sections[".rodata"]
-    seen = set()
-    pos = ro_off
-    while len(seen) < 40:
-        i = blob.find(b"Chat", pos, ro_off + ro_size)
-        if i < 0:
-            break
-        pos = i + 1
-        start = i
-        while start > ro_off and 0x20 <= blob[start - 1] <= 0x7E:
-            start -= 1
-        name = cstring(blob, start)
-        if not name or name in seen:
-            continue
-        seen.add(name)
-        pretty = demangle(name[1:]) if name.startswith("N") else name
-        print("  0x%-9x %s" % (start, pretty))
+    # ---- 1. the class name ----------------------------------------------
+    report("1. type_info name 'ChatPacket'")
+    name_hits = []
+    for target in TARGETS:
+        for hit in in_sections(SECTIONS, ORDER, target.encode(), limit=8):
+            start = string_start(hit)
+            raw = cstring(BLOB, start)
+            if not raw:
+                continue
+            pretty = demangle(raw[1:]) if raw.startswith("N") else demangle(raw)
+            if not (pretty == target or pretty.endswith("::" + target)):
+                continue  # a longer message that merely contains the word
+            va, sec = off_to_va(SECTIONS, ORDER, start)
+            print("  '%s' = %r at file 0x%x (VA 0x%x, %s)" % (target, raw, start, va, sec))
+            name_hits.append((target, start, va))
 
-    # ---- 2. packet getId ------------------------------------------------
-    report("2. packet getId functions")
-    ids = {}
-    for label, pid in (("TextPacket", TEXT_PACKET_ID), ("ChatPacket", CHAT_PACKET_ID)):
-        hits = text.packet_id_functions(pid)
-        ids[label] = hits
-        print("%s (id %d): %s" % (label, pid, ", ".join("0x%x" % h for h in hits) or "not found"))
+    # ---- 2. type_info -> vtable -----------------------------------------
+    report("2. type_info and vtable")
+    vtables = []
+    for target, off, name_va in name_hits:
+        for ptr in pointers_to(SECTIONS, ORDER, name_va, limit=4):
+            ti_off = ptr - 8
+            ti_va, ti_sec = off_to_va(SECTIONS, ORDER, ti_off)
+            if ti_va is None:
+                continue
+            print("  %s type_info 0x%x (%s)" % (target, ti_va, ti_sec))
+            for vt_ptr in pointers_to(SECTIONS, ORDER, ti_va, limit=4):
+                vt_va, vt_sec = off_to_va(SECTIONS, ORDER, vt_ptr + 8)
+                if vt_va is None:
+                    continue
+                slots = [struct.unpack_from("<Q", BLOB, vt_ptr + 8 + 8 * i)[0] for i in range(3)]
+                print("    vtable 0x%x (%s) first slots %s" %
+                      (vt_va, vt_sec, " ".join("0x%x" % s for s in slots)))
+                vtables.append(vt_va)
 
-    # ---- 3. vtable for each getId ---------------------------------------
-    report("3. vtable holding getId (its type_info names the class)")
-    vtables = {}
-    for label, hits in ids.items():
-        for getId in hits:
-            # getId may be a small `mov; ret` thunk or inlined inside a bigger
-            # function; the vtable points at the function start in both cases.
-            start = text.func_start(getId) or getId
-            for candidate in {getId, start}:
-                if label in vtables:
-                    break
-                needle = struct.pack("<Q", candidate)
-                pos = 0
-                seen_slots = 0
-                while seen_slots < 4:
-                    i = blob.find(needle, pos)
-                    if i < 0:
-                        break
-                    pos = i + 1
-                    va, sec = off_to_va(sections, order, i)
-                    if not sec or not sec.startswith(".data"):
-                        continue
-                    vt_va, typeinfo_va, name = find_vtable(blob, sections, order, i)
-                    print("  %s getId 0x%x (fn 0x%x) -> slot 0x%x (%s) vtable %s class '%s'" % (
-                        label, getId, start, va, sec,
-                        ("0x%x" % vt_va) if vt_va else "?", name or "?"))
-                    seen_slots += 1
-                    if vt_va and label not in vtables:
-                        vtables[label] = (vt_va, name or "?")
-
-    # ---- 4. constructors ------------------------------------------------
-    report("4. code that loads the vtable (packet constructor)")
-    ctors = {}
-    for label, (vt_va, name) in vtables.items():
-        refs = text.xrefs_to(vt_va)
-        starts = []
-        for ref in refs:
+    # ---- 3. constructors ------------------------------------------------
+    report("3. code that loads the vtable (ChatPacket constructor)")
+    ctors = []
+    for vt_va in vtables:
+        for ref in text.xrefs_to(vt_va):
             start = text.func_start(ref)
-            starts.append((ref, start))
-        ctors[label] = starts
-        print("%s vtable 0x%x (%s)" % (label, vt_va, name))
-        for ref, start in starts[:8]:
-            print("   xref 0x%x   function start %s" %
-                  (ref, ("0x%x" % start) if start else "?"))
+            print("  xref 0x%x -> function start %s" % (ref, ("0x%x" % start) if start else "?"))
+            if start and start not in ctors:
+                ctors.append(start)
 
-    # ---- 5. callers -----------------------------------------------------
-    report("5. callers of the ChatPacket constructor (factory + chat send)")
+    # ---- 4. callers -----------------------------------------------------
+    report("4. callers of the constructor (factory + chat send)")
     callers = []
-    for ref, start in ctors.get("ChatPacket", []):
-        if not start:
-            continue
-        for call in text.calls_to(start):
-            fstart = text.func_start(call)
-            callers.append((call, fstart))
+    for ctor in ctors:
+        hits = text.calls_to(ctor)
+        print("  ctor 0x%x: %d call site(s)" % (ctor, len(hits)))
+        for call in hits[:10]:
+            start = text.func_start(call)
+            print("    BL 0x%x -> caller start %s" % (call, ("0x%x" % start) if start else "?"))
+            if start and start not in callers:
+                callers.append(start)
     if not callers:
-        print("  none found (constructor pattern may need adjusting)")
-    for call, fstart in callers[:12]:
-        print("  BL at 0x%x   caller start %s" % (call, ("0x%x" % fstart) if fstart else "?"))
+        print("  none (the constructor may store the vtable through a helper)")
+        report("4b. fallback: callers of ChatPacket::getId")
+        for getId in text.packet_id_functions(361):
+            print("  getId 0x%x" % getId)
+            for call in text.calls_to(getId)[:10]:
+                start = text.func_start(call)
+                print("    BL 0x%x -> caller %s" % (call, ("0x%x" % start) if start else "?"))
+                if start and start not in callers:
+                    callers.append(start)
 
-    # ---- 6. strings referenced by each caller ---------------------------
-    report("6. strings referenced by each caller (names the routine)")
-    for call, fstart in callers[:12]:
-        if not fstart:
-            continue
+    # ---- 5. strings referenced by each caller ---------------------------
+    report("5. strings each caller references (names the routine)")
+    for start in callers[:12]:
         refs = []
-        # scan the first 0x600 bytes of the caller for ADRP+ADD to strings
-        for delta in range(0, 0x600, 4):
-            s = text.string_ref(fstart + delta)
-            if s and 3 <= len(s) <= 60 and s not in refs:
+        for delta in range(0, 0x1200, 4):
+            s = text.string_ref(start + delta)
+            if s and 4 <= len(s) <= 80 and s not in refs:
                 refs.append(s)
-        if refs:
-            print("  0x%x: %s" % (fstart, " | ".join(refs[:10])))
+        print("  0x%x: %s" % (start, " | ".join(refs[:12]) if refs else "-"))
 
-    # ---- 7. disassembly of the first caller -----------------------------
+    # ---- 6. chat-service strings for orientation ------------------------
+    report("6. managed-chat related strings in the binary")
+    for needle in (b"ManagedChat", b"Chat Service", b"SignChat", b"Managed Chat"):
+        hits = in_sections(SECTIONS, ORDER, needle, limit=6)
+        for off in hits:
+            s = cstring(BLOB, off)
+            if s:
+                print("  0x%-9x %s" % (off, s))
+
+    # ---- 7. disassembly of the most chat-looking caller -----------------
     try:
         from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
     except ImportError:
-        print("\n(capstone not installed: run  !pip install -q capstone )")
+        print("\n(install capstone to see disassembly: !pip install -q capstone)")
         return
     if not callers:
         return
     md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
-    call, fstart = callers[0]
-    report("7. first instructions of caller 0x%x" % (fstart or call))
-    start = fstart or (call - 0x40)
-    code = blob[text.off + (start - text.va): text.off + (start - text.va) + 0x60]
-    for insn in md.disasm(code, start):
-        print("  0x%x:\t%s\t%s" % (insn.address, insn.mnemonic, insn.op_str))
-        if insn.mnemonic == "ret":
-            break
+    for start in callers[:3]:
+        report("7. first instructions at 0x%x" % start)
+        code = BLOB[text.off + (start - text.va): text.off + (start - text.va) + 0x80]
+        for insn in md.disasm(code, start):
+            print("  0x%x:\t%s\t%s" % (insn.address, insn.mnemonic, insn.op_str))
+            if insn.mnemonic == "ret":
+                break
 
 
 def selftest():
-    """Small synthetic check of the ARM64 encoders used above."""
-    import numpy as _np
-    blob = bytearray(0x1000)
-    # mov w0, #0x169 ; ret  at file offset 0x100 -> VA 0x1000
-    blob[0x100:0x108] = struct.pack("<II", 0x52802D20, 0xD65F03C0)
-    sections = {".text": (0x1000, 0x0, 0x1000)}
-    order = [".text"]
-    text = Arm64Text(bytes(blob), sections, order)
-    hits = text.packet_id_functions(361)
-    assert hits == [0x1100], hits
+    """Builds a miniature type_info -> vtable -> constructor -> caller chain."""
+    global BLOB, SECTIONS, ORDER
+    blob = bytearray(0x2600)
+    # ".rodata" holds the class name
+    blob[0x2410:0x241d] = b"N10ChatPacket\x00"
+    # type_info at VA 0x3300 (name pointer at +8)
+    struct.pack_into("<Q", blob, 0x2308, 0x4010)
+    # vtable at VA 0x3100 with its type_info pointer in front
+    struct.pack_into("<Q", blob, 0x20f8, 0x3300)
+    struct.pack_into("<Q", blob, 0x2100, 0x1100)
+    # constructor at VA 0x1800: prologue, adrp/add -> 0x3100, ret
+    struct.pack_into("<4I", blob, 0x800, 0xA9BE7BFD, 0xD0000009, 0x91040129, 0xD65F03C0)
+    # caller at VA 0x1c00: prologue, bl 0x1800, ret
+    imm = ((0x1800 - 0x1C04) // 4) & 0x3FFFFFF
+    struct.pack_into("<4I", blob, 0xC00, 0xA9BE7BFD, 0x94000000 | imm, 0xD65F03C0, 0xD503201F)
+
+    BLOB = bytes(blob)
+    SECTIONS = {".text": (0x1000, 0x0, 0x1000),
+                ".data.rel.ro": (0x3000, 0x2000, 0x400),
+                ".rodata": (0x4000, 0x2400, 0x100)}
+    ORDER = list(SECTIONS)
+
+    hit = in_sections(SECTIONS, ORDER, b"ChatPacket")[0]
+    off = string_start(hit)
+    assert off == 0x2410, hex(off)
+    name_va = off_to_va(SECTIONS, ORDER, off)[0]
+    ptr = pointers_to(SECTIONS, ORDER, name_va)[0]
+    ti_va = off_to_va(SECTIONS, ORDER, ptr - 8)[0]
+    assert ti_va == 0x3300, hex(ti_va)
+    vt_ptr = pointers_to(SECTIONS, ORDER, ti_va)[0]
+    vt_va = off_to_va(SECTIONS, ORDER, vt_ptr + 8)[0]
+    assert vt_va == 0x3100, hex(vt_va)
+    text = Arm64Text(BLOB, SECTIONS)
+    refs = text.xrefs_to(vt_va)
+    assert refs == [0x1804], [hex(r) for r in refs]
+    ctor = text.func_start(refs[0])
+    assert ctor == 0x1800, hex(ctor)
+    calls = text.calls_to(ctor)
+    assert calls == [0x1C04], [hex(c) for c in calls]
     print("selftest ok")
 
-
-_TEE = None
 
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
