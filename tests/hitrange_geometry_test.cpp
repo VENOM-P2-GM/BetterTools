@@ -1,0 +1,30 @@
+#include "modules/visual/HitRangeGeometry.hpp"
+#include <cassert>
+#include <cmath>
+
+using namespace bettertools::hitrange;
+
+int main() {
+    // Segment count keeps spacing near 0.25 blocks and stays in bounds.
+    assert(circleSegments(0.0f) == 32);
+    assert(circleSegments(0.5f) == 32);
+    assert(circleSegments(3.0f) == 75); // 2*pi*3 / 0.25 = 75.4 -> 75
+    assert(circleSegments(100.0f) == 128);
+
+    const Vec3 center{4.0f, 2.0f, -3.0f};
+    const float radius = 3.0f;
+    for (int i = 0; i < circleSegments(radius); ++i) {
+        const float angle = 6.2831853f * static_cast<float>(i) / static_cast<float>(circleSegments(radius));
+        const auto point = circlePoint(center, radius, angle);
+        assert(point.y == center.y);
+        const float dx = point.x - center.x;
+        const float dz = point.z - center.z;
+        assert(std::abs(std::sqrt(dx * dx + dz * dz) - radius) < 1e-4f);
+    }
+
+    assert(horizontalDistanceSquared({0, 0, 0}, {3, 10, 4}) == 25);
+    assert(isWithinRange({0, 0, 0}, {3, 10, 4}, 5.0f));
+    assert(!isWithinRange({0, 0, 0}, {3, 10, 4}, 4.9f));
+    assert(isWithinRange({0, 0, 0}, {0, 100, 0}, 1.0f));
+    assert(!isWithinRange({0, 0, 0}, {3, 0, 4}, 0.0f));
+}

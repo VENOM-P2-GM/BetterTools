@@ -17,11 +17,13 @@ The source is public so people can study how a real LeviLauncher mod is structur
 
 ## Modules
 
-**Visual:** Hitbox
+**Visual:** Hitbox, HitRange
 
 **HUD:** ArmorHUD, Crosshair, Inventory HUD
 
 **Hitbox** can display separate player, mob, and item/non-mob boxes. It includes optional box smoothing, adjustable line thickness, crosshair highlighting, and solid-block occlusion when the game block query is available. The overlay does not modify collisions or attack reach.
+
+**HitRange** draws a flat circle on the ground around the local player and nearby players, matching the hit-range indicator concept from popular PvP resource packs. A **green** circle means the target is within your hit range, while a **red** circle means it is out of range. It includes adjustable range, colors, line thickness, opacity, optional mob targets, and a see-through occlusion toggle. The overlay does not modify collisions or attack reach.
 
 ## System Requirements
 
