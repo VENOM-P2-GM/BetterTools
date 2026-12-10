@@ -24,10 +24,12 @@ namespace {
 
 using SendToServerFn = void* (*)(void*, void*);
 using GetPacketSenderFn = void* (*)(void*);
+using GetLocalPlayerFn = void* (*)(void*);
 using CreatePacketFn = std::shared_ptr<void> (*)(int);
 
 SendToServerFn g_sendToServer = nullptr;
 GetPacketSenderFn g_getPacketSender = nullptr;
+GetLocalPlayerFn g_getLocalPlayer = nullptr;
 CreatePacketFn g_createPacket = nullptr;
 
 bool resolvePacketFunctions() {
@@ -40,6 +42,11 @@ bool resolvePacketFunctions() {
         g_getPacketSender = reinterpret_cast<GetPacketSenderFn>(
             bettertools::memory::resolve(
                 bettertools::memory::SignatureId::ClientInstanceGetPacketSender));
+    }
+    if (!g_getLocalPlayer) {
+        g_getLocalPlayer = reinterpret_cast<GetLocalPlayerFn>(
+            bettertools::memory::resolve(
+                bettertools::memory::SignatureId::ClientInstanceGetLocalPlayer));
     }
     if (!g_createPacket) {
         g_createPacket = reinterpret_cast<CreatePacketFn>(
@@ -54,6 +61,10 @@ constexpr float kLauncherButtonBaseSize = 52.0f;
 // Android key codes stay well below this. Bounding the held-key table keeps a
 // malformed key event from triggering a huge allocation.
 constexpr int kMaxTrackedKeyCode = 1024;
+
+// Upper bound on queued messages so a burst of taps cannot grow the queue while
+// the game thread is busy (world loading, paused, ...).
+constexpr std::size_t kMaxPendingComments = 8;
 
 // Stable per-slot button id. LeviLauncher derives an independent persisted HUD
 // position from each id ("external_button:<id>"), so these must never change.
@@ -113,6 +124,33 @@ void CommentHotkeyModule::onInit() {
     // Input hooks are installed once by Runtime; the launcher owns each
     // on-screen button and its independent HUD-editor position.
     syncOverlayButtons();
+}
+
+void CommentHotkeyModule::onDisable() {
+    // Nothing queued while the module was on should leak into a later enable.
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_pendingComments.clear();
+}
+
+void CommentHotkeyModule::onFrame() {
+    // FrameEvent is published from the game's render thread, which is where
+    // the network stack (and the packet factory) must be used. Button clicks
+    // arrive on the launcher's UI thread, so they only queue the text here.
+    std::vector<std::string> pending;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_pendingComments.empty()) return;
+        pending.swap(m_pendingComments);
+    }
+    for (const auto& text : pending) sendTextPacket(text);
+}
+
+void CommentHotkeyModule::queueComment(const std::string& text) {
+    if (text.empty()) return;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_pendingComments.size() >= kMaxPendingComments)
+        m_pendingComments.erase(m_pendingComments.begin());
+    m_pendingComments.push_back(text);
 }
 
 void CommentHotkeyModule::applyDefaultCommentsLocked() {
@@ -176,9 +214,9 @@ bool CommentHotkeyModule::onKeyEvent(int key, bool isDown) {
         }
     }
 
-    // Send outside the lock: building and dispatching the packet touches game
-    // state and must not block the menu thread.
-    if (!text.empty()) sendTextPacket(text);
+    // Queue outside the lock: the packet is built on the game thread in
+    // onFrame(), never from the input callback itself.
+    if (!text.empty()) queueComment(text);
     return matched;
 }
 
@@ -191,7 +229,8 @@ void CommentHotkeyModule::sendComment(std::size_t index) {
         if (!comment.enabled || comment.text.empty()) return;
         text = comment.text;
     }
-    sendTextPacket(text);
+    // Called from the launcher UI thread when the overlay button is tapped.
+    queueComment(text);
 }
 
 std::vector<CommentHotkeyModule::Comment> CommentHotkeyModule::comments() const {
@@ -395,6 +434,9 @@ void CommentHotkeyModule::sendTextPacket(const std::string& text) {
 
     void* client = bettertools::core::gamehooks::clientInstance();
     if (!client) return;
+    // Never send chat from outside a world (main menu, loading screens). The
+    // getter may be unavailable on some builds; only enforce it when known.
+    if (g_getLocalPlayer && !g_getLocalPlayer(client)) return;
 
     std::shared_ptr<void> packet = g_createPacket(9); // TextPacket
     if (!packet) return;
@@ -405,22 +447,13 @@ void CommentHotkeyModule::sendTextPacket(const std::string& text) {
 
     namespace TextPacketPayload = bettertools::sdk::offsets::TextPacketPayload;
 
-    // The packet embeds a variant: its active member has to be torn down
-    // before the storage is reused for the AuthorAndMessage strings, otherwise
-    // the packet destructor later frees variant 1 members that were never
-    // constructed (or leaks the old string). The factory normally creates a
-    // raw (MessageOnly) packet, but handle an already chat-shaped packet too.
-    const auto currentVariant = *reinterpret_cast<const std::uint32_t*>(
-        payload + TextPacketPayload::mVariantIndex);
-    if (currentVariant == 0) {
-        reinterpret_cast<std::string*>(
-            payload + TextPacketPayload::MessageOnly::mMessage)->~basic_string();
-    } else if (currentVariant == 1) {
-        reinterpret_cast<std::string*>(
-            payload + TextPacketPayload::AuthorAndMessage::mAuthor)->~basic_string();
-        reinterpret_cast<std::string*>(
-            payload + TextPacketPayload::AuthorAndMessage::mMessage)->~basic_string();
-    }
+    // The factory builds a raw (MessageOnly) text packet, so its message
+    // string is live at the union offset. Destroy it before switching the
+    // packet to the AuthorAndMessage variant and constructing the two strings
+    // that variant owns; the packet destructor then tears down variant 1.
+    // This mirrors the packet construction used by the chat-sending modules.
+    reinterpret_cast<std::string*>(
+        payload + TextPacketPayload::MessageOnly::mMessage)->~basic_string();
 
     *reinterpret_cast<std::uint32_t*>(payload + TextPacketPayload::mVariantIndex) = 1;
     // TextPacketType::Chat. The server fills in the author.

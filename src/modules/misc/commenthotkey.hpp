@@ -20,6 +20,11 @@
 // ("bettertools.CommentHotkey.ButtonN") lets LeviLauncher persist its own HUD
 // position, exactly like the Command Hotkey buttons.
 //
+// Launcher overlay buttons dispatch their click callback on the Android UI
+// thread, while packets must be built and sent on the game thread. Sends are
+// therefore queued and drained from onFrame() instead of touching the network
+// stack directly from the click handler.
+//
 // Config keys (written by saveConfig, read by loadConfig):
 //   cooldownTime       minimum delay between keyboard-triggered comments (ms)
 //   m_buttonScale      uniform multiplier applied to every button
@@ -47,6 +52,8 @@ public:
     ~CommentHotkeyModule() override;
 
     void onInit() override;
+    void onFrame() override;
+    void onDisable() override;
     bool onKeyEvent(int key, bool isDown) override;
 
     void loadConfig(const nlohmann::json& j) override;
@@ -63,6 +70,10 @@ private:
     void applyDefaultCommentsLocked();
     void normalizeCommentsLocked();
 
+    // Queues a message for the next game-thread frame. Safe to call from the
+    // launcher UI thread (button taps) and from the key hook.
+    void queueComment(const std::string& text);
+
     void syncOverlayButtons();
     void unregisterOverlayButtons();
 
@@ -76,6 +87,10 @@ private:
     // event does not send the same comment several times.
     std::vector<bool> m_keyDown;
     std::chrono::steady_clock::time_point m_lastSend{};
+
+    // Messages waiting to be sent on the game thread, guarded by m_mutex and
+    // drained by onFrame().
+    std::vector<std::string> m_pendingComments;
 
     // Minimum time between keyboard-triggered comments. Button taps are
     // deliberate and bypass the cooldown.
