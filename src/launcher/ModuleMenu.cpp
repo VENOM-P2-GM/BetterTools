@@ -179,10 +179,6 @@ void registerModulesWithLauncher() {
                 if (std::string_view(mod->name) == "Hitbox" && kLower == "linethickness") {
                     minVal = 1.0f;
                     maxVal = 20.0f;
-                } else if (std::string_view(mod->name) == "Motion Blur" && kLower == "intensity") {
-                    maxVal = 5.0f;
-                } else if (std::string_view(mod->name) == "Motion Blur" && kLower == "opacity") {
-                    maxVal = 2.0f;
                 } else if (kLower.find("opacity") != std::string::npos ||
                     kLower.find("color") != std::string::npos ||
                     kLower.find("alpha") != std::string::npos) {

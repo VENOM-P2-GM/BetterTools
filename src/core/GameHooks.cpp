@@ -2,7 +2,6 @@
 #include <bettertools/Version.hpp>
 
 #include "core/memory/Hooks.hpp"
-#include "core/TerrainBuild.hpp"
 #include <bettertools/events/EventBus.hpp>
 #include <bettertools/memory/Signatures.hpp>
 #include <bettertools/sdk/offsets/UI.hpp>
@@ -244,7 +243,6 @@ void* clientUpdateDetour(void* clientInstance, bool value) {
     void* result = clientUpdateOriginal ? clientUpdateOriginal(clientInstance, value) : nullptr;
     ClientInstanceUpdateEvent event{reinterpret_cast<bettertools::sdk::ClientInstance*>(clientInstance)};
     bus().publish(event);
-    terrain::flushRebuild(event.clientInstance);
     return result;
 }
 
