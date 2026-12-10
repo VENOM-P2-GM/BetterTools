@@ -25,6 +25,15 @@ static void onModuleKeybind(std::string_view module_id, std::string_view key, bo
     mod->onKeybindEvent(std::string(key), isDown);
 }
 
+// Modules whose HUD surface is a set of launcher overlay buttons. Their button
+// definitions are edited from the settings menu, so the launcher's overlay
+// snapshot has to be refreshed after a change (for example a command/comment
+// label or a button size) instead of waiting for a module toggle.
+static bool moduleUsesExternalButtons(std::string_view module_id) {
+    return module_id == "bettertools.Command Hotkey" ||
+           module_id == "bettertools.Comment Hotkey";
+}
+
 static void onModuleConfigChanged(std::string_view module_id, std::string_view key, std::string_view value) {
     auto* mod = ModuleRegistry::get().find(module_id);
     if (!mod) return;
@@ -65,7 +74,7 @@ static void onModuleConfigChanged(std::string_view module_id, std::string_view k
         j[safeKey] = safeValue;
     }
     mod->loadConfig(j);
-    if (module_id == "bettertools.Command Hotkey") {
+    if (moduleUsesExternalButtons(module_id)) {
         bettertools::launcher::refreshExternalButtonsForModule(module_id);
     }
     bettertools::config::ConfigManager::get().save();

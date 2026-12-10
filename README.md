@@ -21,6 +21,8 @@ The source is public so people can study how a real LeviLauncher mod is structur
 
 **HUD:** ArmorHUD, Crosshair, Inventory HUD
 
+**Misc:** Comment Hotkey
+
 **Hitbox** can display separate player, mob, and item/non-mob boxes. It includes optional box smoothing, adjustable line thickness, crosshair highlighting, and solid-block occlusion when the game block query is available. The overlay does not modify collisions or attack reach.
 
 ## System Requirements

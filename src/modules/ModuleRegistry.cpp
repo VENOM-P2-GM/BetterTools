@@ -4,6 +4,7 @@
 #include "hud/crosshair.hpp"
 #include "visual/hitbox.hpp"
 #include "misc/hitsound.hpp"
+#include "misc/commenthotkey.hpp"
 #include "misc/commandhotkey.hpp"
 #include "visual/wings.hpp"
 #include "visual/jumpcircle.hpp"
@@ -61,6 +62,7 @@ void registerAllModules() {
     registry.emplace<CrosshairModule>();
     registry.emplace<HitboxModule>();
     registry.emplace<HitSoundModule>();
+    registry.emplace<CommentHotkeyModule>();
     registry.emplace<CommandHotkeyModule>();
     registry.emplace<WingsModule>();
     registry.emplace<JumpCircleModule>();
