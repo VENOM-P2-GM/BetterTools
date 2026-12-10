@@ -28,6 +28,7 @@
 #include "misc/cpslimiter.hpp"
 #include "hud/speeddisplay.hpp"
 #include "hud/debugmenu.hpp"
+#include "hud/crosshair.hpp"
 #include "visual/viewmodel.hpp"
 #include "visual/mappreview.hpp"
 #include "visual/coloredlights.hpp"
@@ -120,6 +121,7 @@ void registerAllModules() {
     registry.emplace<CpsLimiterModule>();
     registry.emplace<SpeedDisplayModule>();
     registry.emplace<DebugMenuModule>();
+    registry.emplace<CrosshairModule>();
     registry.emplace<ViewModelModule>();
     registry.emplace<MapPreviewModule>();
     registry.emplace<ChatHeadsModule>();
