@@ -64,40 +64,40 @@ private:
     std::array<SlotRuntime, 6> m_runtime;
 
     bool m_helmet = true;
-    bool m_helmetDurability = true;
+    bool m_helmetDurability = false;
     float hudHelmetPosX = 24.0f;
     float hudHelmetPosY = 80.0f;
-    float m_helmetSize = 48.0f;
+    float m_helmetSize = 40.0f;
 
     bool m_chestplate = true;
-    bool m_chestplateDurability = true;
-    float hudChestplatePosX = 24.0f;
-    float hudChestplatePosY = 152.0f;
-    float m_chestplateSize = 48.0f;
+    bool m_chestplateDurability = false;
+    float hudChestplatePosX = 94.0f;
+    float hudChestplatePosY = 80.0f;
+    float m_chestplateSize = 40.0f;
 
     bool m_leggings = true;
-    bool m_leggingsDurability = true;
+    bool m_leggingsDurability = false;
     float hudLeggingsPosX = 24.0f;
-    float hudLeggingsPosY = 224.0f;
-    float m_leggingsSize = 48.0f;
+    float hudLeggingsPosY = 142.0f;
+    float m_leggingsSize = 40.0f;
 
     bool m_boots = true;
-    bool m_bootsDurability = true;
-    float hudBootsPosX = 24.0f;
-    float hudBootsPosY = 296.0f;
-    float m_bootsSize = 48.0f;
+    bool m_bootsDurability = false;
+    float hudBootsPosX = 94.0f;
+    float hudBootsPosY = 142.0f;
+    float m_bootsSize = 40.0f;
 
     bool m_offhand = true;
-    bool m_offhandDurability = true;
+    bool m_offhandDurability = false;
     float hudOffhandPosX = 24.0f;
-    float hudOffhandPosY = 368.0f;
-    float m_offhandSize = 48.0f;
+    float hudOffhandPosY = 204.0f;
+    float m_offhandSize = 40.0f;
 
     bool m_mainhand = true;
-    bool m_mainhandDurability = true;
-    float hudMainhandPosX = 24.0f;
-    float hudMainhandPosY = 440.0f;
-    float m_mainhandSize = 48.0f;
+    bool m_mainhandDurability = false;
+    float hudMainhandPosX = 94.0f;
+    float hudMainhandPosY = 204.0f;
+    float m_mainhandSize = 40.0f;
 
     bool m_hotbarBackground = true;
     bool m_showDamage = true;

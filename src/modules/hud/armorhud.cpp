@@ -427,7 +427,7 @@ void ArmorHudModule::onMenuRegistered() {
 
     auto help = node("editor_help", "Move ArmorHUD As One Piece", "editor", ConfigControlTypeV2::Info);
     help.key.clear();
-    help.description = "Drag the ArmorHUD group in the HUD Editor to move all enabled items together. Their spacing is preserved.";
+    help.description = "Default layout is a compact 2x3 grid (about 120x179 HUD units with Hotbar Background enabled). Drag the ArmorHUD group to move every item together. Durability labels are off by default to keep this footprint; you can enable them per item.";
     schema.node(std::move(help));
     section("snapping", "Snapping", "editor");
     auto snapping = node("snap_targets", "Snap To", "editor", ConfigControlTypeV2::ToggleGroup);
@@ -778,6 +778,45 @@ void ArmorHudModule::loadConfig(const nlohmann::json& j) {
     Module::loadConfig(j);
     std::lock_guard lock(m_configMutex);
 
+    // Migrate the previous stock vertical layout to the compact 2x3 preset,
+    // but leave any user-customized slot arrangement or durability display alone.
+    static constexpr std::array<std::pair<const char*, float>, 18> oldLayout{
+        std::pair{"hudHelmetPosX", 24.0f}, {"hudHelmetPosY", 80.0f}, {"m_helmetSize", 48.0f},
+        {"hudChestplatePosX", 24.0f}, {"hudChestplatePosY", 152.0f}, {"m_chestplateSize", 48.0f},
+        {"hudLeggingsPosX", 24.0f}, {"hudLeggingsPosY", 224.0f}, {"m_leggingsSize", 48.0f},
+        {"hudBootsPosX", 24.0f}, {"hudBootsPosY", 296.0f}, {"m_bootsSize", 48.0f},
+        {"hudOffhandPosX", 24.0f}, {"hudOffhandPosY", 368.0f}, {"m_offhandSize", 48.0f},
+        {"hudMainhandPosX", 24.0f}, {"hudMainhandPosY", 440.0f}, {"m_mainhandSize", 48.0f}
+    };
+    bool migrateStockLayout = true;
+    for (const auto& [key, expected] : oldLayout) {
+        if (!j.contains(key)) continue;
+        try {
+            if (std::abs(j[key].get<float>() - expected) > 0.01f) migrateStockLayout = false;
+        } catch (...) {
+            migrateStockLayout = false;
+        }
+    }
+    for (const char* key : {"m_helmetDurability", "m_chestplateDurability", "m_leggingsDurability",
+                            "m_bootsDurability", "m_offhandDurability", "m_mainhandDurability",
+                            "m_showDamage", "m_showRemaining", "m_showMaxDurability", "m_showPercentage"}) {
+        if (j.contains(key) && !j[key].is_boolean()) migrateStockLayout = false;
+        else if (j.contains(key) && !j[key].get<bool>()) migrateStockLayout = false;
+    }
+    for (const auto& [key, expected] : {std::pair{"m_durabilityTextSize", 14.0f},
+                                         std::pair{"m_durabilityTextGap", 4.0f}}) {
+        if (j.contains(key)) {
+            try {
+                if (std::abs(j[key].get<float>() - expected) > 0.01f) migrateStockLayout = false;
+            } catch (...) {
+                migrateStockLayout = false;
+            }
+        }
+    }
+    if (j.contains("m_textColor") && j["m_textColor"].get<std::string>() != "#FFFFFF") migrateStockLayout = false;
+    if (j.contains("m_durabilityTextPosition") &&
+        j["m_durabilityTextPosition"].get<std::string>() != "0,Right,Left,Below") migrateStockLayout = false;
+
     if (j.contains("m_helmet")) m_helmet = j["m_helmet"].get<bool>();
     if (j.contains("m_helmetDurability")) m_helmetDurability = j["m_helmetDurability"].get<bool>();
     if (j.contains("hudHelmetPosX")) hudHelmetPosX = std::clamp(j["hudHelmetPosX"].get<float>(), 0.0f, 4000.0f);
@@ -837,6 +876,18 @@ void ArmorHudModule::loadConfig(const nlohmann::json& j) {
     if (j.contains("m_snapToGrid")) m_snapToGrid = j["m_snapToGrid"].get<bool>();
     if (j.contains("m_snapToElements")) m_snapToElements = j["m_snapToElements"].get<bool>();
     if (j.contains("m_snapToScreenCenter")) m_snapToScreenCenter = j["m_snapToScreenCenter"].get<bool>();
+
+    if (migrateStockLayout) {
+        hudHelmetPosX = hudLeggingsPosX = hudOffhandPosX = 24.0f;
+        hudChestplatePosX = hudBootsPosX = hudMainhandPosX = 94.0f;
+        hudHelmetPosY = hudChestplatePosY = 80.0f;
+        hudLeggingsPosY = hudBootsPosY = 142.0f;
+        hudOffhandPosY = hudMainhandPosY = 204.0f;
+        m_helmetSize = m_chestplateSize = m_leggingsSize = 40.0f;
+        m_bootsSize = m_offhandSize = m_mainhandSize = 40.0f;
+        m_helmetDurability = m_chestplateDurability = m_leggingsDurability = false;
+        m_bootsDurability = m_offhandDurability = m_mainhandDurability = false;
+    }
 }
 
 void ArmorHudModule::saveConfig(nlohmann::json& j) {
