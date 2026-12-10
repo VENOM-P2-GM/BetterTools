@@ -16,7 +16,6 @@ public:
 
     // Fixed reach: 3.0 blocks — not configurable.
     static constexpr float kHitRange = 3.0f;
-
     bool showPlayers = true;
     bool showSelfRange = true;
     bool showEntities = false;
