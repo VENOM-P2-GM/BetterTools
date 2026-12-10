@@ -2,14 +2,14 @@
 
 ## Introduction
 
-BetterTools is an open-source native mod for Minecraft Bedrock on Android, made for [LeviLauncher](https://github.com/LiteLDev/LeviLaunchroid). It adds a collection of visual, HUD, player, and utility modules while also providing a small C++ SDK and event system for native mod development.
+BetterTools is an open-source native mod for Minecraft Bedrock on Android, made for [LeviLauncher](https://github.com/LiteLDev/LeviLaunchroid). It adds a collection of visual, HUD, and utility modules while also providing a small C++ SDK and event system for native mod development.
 
 The source is public so people can study how a real LeviLauncher mod is structured, learn from it, and use the SDK as a starting point for their own mods.
 
 ## Features
 
 - Native C++20 mod built for LeviLauncher and Preloader
-- 50 configurable modules
+- 9 configurable modules
 - Public headers for Minecraft wrappers, offsets, signatures, and utilities
 - Typed event system with runtime subscriptions for other native mods
 - LeviLauncher mod-menu integration and persistent configuration
@@ -17,9 +17,16 @@ The source is public so people can study how a real LeviLauncher mod is structur
 
 ## Modules
 
-**Visual:** Hitbox
+**Visual:** Hitbox, Jump Circle, Damage Circle, Wings
 
 **HUD:** ArmorHUD, Crosshair, Inventory HUD
+
+**Utilities:** Command Hotkey, Hit Sound
+
+- **Jump Circle** shows a configurable shape at takeoff and landing. **Damage Circle** draws a configurable ring that follows a damaged entity, including your own player.
+- **Wings** adds animated cosmetic wings in third person with selectable styles.
+- **Command Hotkey** pairs up to eight commands with launcher keybinds. Set a command and its matching keybind, then enable the module. Commands use the player's normal server permissions.
+- **Hit Sound** plays a local tone when a melee target's hurt timer rises after your attack. For a custom sound, put a short WAV, OGG, MP3, M4A or FLAC file in `hitsounds/` beside `config.json` and enter its filename in **Sound File**. Leave it blank for the default tone.
 
 **Hitbox** can display separate player, mob, and item/non-mob boxes. It includes optional box smoothing, adjustable line thickness, crosshair highlighting, and solid-block occlusion when the game block query is available. The overlay does not modify collisions or attack reach.
 

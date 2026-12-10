@@ -179,6 +179,20 @@ void registerModulesWithLauncher() {
                 if (std::string_view(mod->name) == "Hitbox" && kLower == "linethickness") {
                     minVal = 1.0f;
                     maxVal = 20.0f;
+                } else if (kLower == "effectduration") {
+                    minVal = 0.1f;
+                    maxVal = 10.0f;
+                } else if (kLower == "effectsize") {
+                    minVal = 0.5f;
+                    maxVal = 2.5f;
+                } else if (kLower == "effectspeed") {
+                    minVal = 0.25f;
+                    maxVal = 4.0f;
+                } else if (kLower == "rainbowspeed") {
+                    minVal = 0.1f;
+                    maxVal = 5.0f;
+                } else if (std::string_view(mod->name) == "Hit Sound" && kLower == "volume") {
+                    maxVal = 1.0f;
                 } else if (kLower.find("opacity") != std::string::npos ||
                     kLower.find("color") != std::string::npos ||
                     kLower.find("alpha") != std::string::npos) {
@@ -224,7 +238,12 @@ void registerModulesWithLauncher() {
                 entry.max_value = std::to_string(maxVal);
             } else if (v.is_string()) {
                 std::string str = v.get<std::string>();
-                if (str.find(',') != std::string::npos) {
+                const bool plainText = (std::string_view(mod->name) == "Command Hotkey" && keyLower.starts_with("command")) ||
+                    (std::string_view(mod->name) == "Hit Sound" && keyLower == "soundfile");
+                if (plainText) {
+                    entry.type = pl::modmenu::ConfigType::Text;
+                    entry.default_value = str;
+                } else if (str.find(',') != std::string::npos) {
                     entry.type = pl::modmenu::ConfigType::Radio;
                     size_t firstComma = str.find(',');
                     entry.default_value = str.substr(0, firstComma);

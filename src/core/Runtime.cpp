@@ -4,6 +4,7 @@
 #include "launcher/ModuleMenu.hpp"
 #include "launcher/OverlayBridge.hpp"
 #include "modules/ModuleRegistry.hpp"
+#include "modules/misc/hitsound.hpp"
 #include "core/memory/Hooks.hpp"
 #include <bettertools/events/EventBus.hpp>
 #include <bettertools/memory/Signatures.hpp>
@@ -127,6 +128,7 @@ void Runtime::minecraftLoaded() {
 bool Runtime::load(pl::mod::ModContext& context) {
     mModId = context.id();
     launcher::initializeOverlayBridge(context.javaVm());
+    HitSoundModule::setJavaVm(context.javaVm());
     mResourceDirectory = context.resourceDir();
     bettertools::config::ConfigManager::get().setConfigPath((context.configDir() / "config.json").string());
     if (!launcherContext()) return true;

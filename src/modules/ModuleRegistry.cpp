@@ -3,6 +3,9 @@
 #include "hud/inventoryhud.hpp"
 #include "hud/crosshair.hpp"
 #include "visual/hitbox.hpp"
+#include "visual/worldeffects.hpp"
+#include "misc/commandhotkey.hpp"
+#include "misc/hitsound.hpp"
 
 ModuleRegistry& ModuleRegistry::get() {
     static ModuleRegistry registry;
@@ -49,4 +52,9 @@ void registerAllModules() {
     registry.emplace<InventoryHudModule>();
     registry.emplace<CrosshairModule>();
     registry.emplace<HitboxModule>();
+    registry.emplace<JumpCircleModule>();
+    registry.emplace<DamageCircleModule>();
+    registry.emplace<WingsModule>();
+    registry.emplace<CommandHotkeyModule>();
+    registry.emplace<HitSoundModule>();
 }
