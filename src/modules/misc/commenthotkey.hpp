@@ -37,7 +37,7 @@
 //   cooldownTime       minimum delay between keyboard-triggered comments (ms)
 //   m_buttonScale      uniform multiplier applied to every button
 //   m_buttonOpacity    opacity baked into the SVG frame and label alpha
-//   m_sendAsMe         send comments as "/me <text>" instead of a chat packet
+//   m_sendAsMe         send comments as "/me <text>" (default) instead of a chat packet
 //   m_commentN         slot toggle
 //   m_commentNText     the chat message
 //   m_commentNKeybind  Android key code (0 = no keyboard binding)
@@ -117,6 +117,8 @@ private:
     // 1.26.70+ player chat is signed by the Mojang chat service. A packet built
     // by a mod stays unsigned, and receivers drop unsigned chat on policy, so
     // the message never shows. "/me" reaches chat through a command packet that
-    // needs no signature and is available to every player (permission level 0).
-    bool m_sendAsMe = false;
+    // needs no signature and is available to every player (permission level 0),
+    // so it is the default transport; switch the toggle off to send raw chat
+    // packets instead (works on builds/servers that accept unsigned chat).
+    bool m_sendAsMe = true;
 };

@@ -717,8 +717,8 @@ void CommentHotkeyModule::sendChatMessage(const std::string& text, bool sendAsMe
             g_sendToServer(sender, chat.get());
             logger().debug("CommentHotkey: ChatPacket send returned");
             logger().debug(
-                "CommentHotkey: unsigned chat may be dropped; enable 'Send As Me' "
-                "in the module settings if nothing appears");
+                "CommentHotkey: unsigned chat may be dropped; 'Send As Me' is the "
+                "default transport and shows up as '* <name> <text>'");
             return;
         }
         logger().warn("CommentHotkey: ChatPacket unavailable, using TextPacket");
