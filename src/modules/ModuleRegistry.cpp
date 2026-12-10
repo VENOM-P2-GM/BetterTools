@@ -4,13 +4,10 @@
 #include "hud/crosshair.hpp"
 #include "visual/hitbox.hpp"
 #include "misc/hitsound.hpp"
-#include "misc/commentkey.hpp"
 #include "misc/commandhotkey.hpp"
 #include "visual/wings.hpp"
 #include "visual/jumpcircle.hpp"
 #include "visual/damagecircle.hpp"
-#include "visual/hitrange.hpp"
-#include "hud/paperdoll.hpp"
 
 ModuleRegistry& ModuleRegistry::get() {
     static ModuleRegistry registry;
@@ -64,11 +61,8 @@ void registerAllModules() {
     registry.emplace<CrosshairModule>();
     registry.emplace<HitboxModule>();
     registry.emplace<HitSoundModule>();
-    registry.emplace<CommentKey>();
     registry.emplace<CommandHotkeyModule>();
     registry.emplace<WingsModule>();
-    registry.emplace<PaperDollModule>();
     registry.emplace<JumpCircleModule>();
     registry.emplace<DamageCircleModule>();
-    registry.emplace<HitRangeModule>();
 }
