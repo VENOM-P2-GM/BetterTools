@@ -17,6 +17,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -120,26 +122,9 @@ ItemStackBaseGetRawNameIdFn itemStackBaseGetRawNameId = nullptr;
 ItemRendererRenderGuiItemNewFn itemRendererRenderGuiItemNew = nullptr;
 ArmorHudModule* moduleInstance = nullptr;
 
-constexpr std::array<const char*, SlotCount> HudElementIds{
-    "bettertools.armorhud.helmet",
-    "bettertools.armorhud.chestplate",
-    "bettertools.armorhud.leggings",
-    "bettertools.armorhud.boots",
-    "bettertools.armorhud.offhand",
-    "bettertools.armorhud.mainhand"
-};
-
-constexpr std::array<const char*, SlotCount> HudElementNames{
-    "Helmet", "Chestplate", "Leggings", "Boots", "Offhand", "Main Hand"
-};
-
-constexpr std::array<const char*, SlotCount> HudXKeys{
-    "hudHelmetPosX", "hudChestplatePosX", "hudLeggingsPosX", "hudBootsPosX", "hudOffhandPosX", "hudMainhandPosX"
-};
-
-constexpr std::array<const char*, SlotCount> HudYKeys{
-    "hudHelmetPosY", "hudChestplatePosY", "hudLeggingsPosY", "hudBootsPosY", "hudOffhandPosY", "hudMainhandPosY"
-};
+constexpr const char* HudElementId = "bettertools.armorhud.group";
+constexpr const char* HudGroupPositionKeyX = "hudArmorGroupPosX";
+constexpr const char* HudGroupPositionKeyY = "hudArmorGroupPosY";
 
 void* getLocalPlayer(void* client) {
     const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::ClientInstanceGetLocalPlayer);
@@ -440,9 +425,9 @@ void ArmorHudModule::onMenuRegistered() {
     color.defaultValue = "#FFFFFF";
     schema.node(std::move(color));
 
-    auto help = node("editor_help", "Move Items In The HUD Editor", "editor", ConfigControlTypeV2::Info);
+    auto help = node("editor_help", "Move ArmorHUD As One Piece", "editor", ConfigControlTypeV2::Info);
     help.key.clear();
-    help.description = "Open the HUD Editor to drag each item separately. Existing positions are preserved.";
+    help.description = "Drag the ArmorHUD group in the HUD Editor to move all enabled items together. Their spacing is preserved.";
     schema.node(std::move(help));
     section("snapping", "Snapping", "editor");
     auto snapping = node("snap_targets", "Snap To", "editor", ConfigControlTypeV2::ToggleGroup);
@@ -460,6 +445,37 @@ void ArmorHudModule::onMenuRegistered() {
     slider("m_snapThreshold", "Snap Distance", "editor", "snapping", "1", "100");
 
     pl::modmenu::setConfigSchemaJson(moduleId, schema.toJson());
+}
+
+bool ArmorHudModule::onMenuConfigChanged(std::string_view key, std::string_view value) {
+    const bool isX = key == HudGroupPositionKeyX;
+    if (!isX && key != HudGroupPositionKeyY) return false;
+
+    std::string text(value);
+    char* end = nullptr;
+    const float requested = std::strtof(text.c_str(), &end);
+    if (end == text.c_str() || *end != '\0' || !std::isfinite(requested)) return true;
+
+    std::lock_guard lock(m_configMutex);
+    std::array<float*, SlotCount> positions = isX
+        ? std::array<float*, SlotCount>{&hudHelmetPosX, &hudChestplatePosX, &hudLeggingsPosX, &hudBootsPosX, &hudOffhandPosX, &hudMainhandPosX}
+        : std::array<float*, SlotCount>{&hudHelmetPosY, &hudChestplatePosY, &hudLeggingsPosY, &hudBootsPosY, &hudOffhandPosY, &hudMainhandPosY};
+    const std::array<bool, SlotCount> enabled{m_helmet, m_chestplate, m_leggings, m_boots, m_offhand, m_mainhand};
+
+    float anchor = std::numeric_limits<float>::max();
+    float minPosition = std::numeric_limits<float>::max();
+    float maxPosition = std::numeric_limits<float>::lowest();
+    for (std::size_t i = 0; i < SlotCount; ++i) {
+        anchor = enabled[i] ? std::min(anchor, *positions[i]) : anchor;
+        minPosition = std::min(minPosition, *positions[i]);
+        maxPosition = std::max(maxPosition, *positions[i]);
+    }
+    if (anchor == std::numeric_limits<float>::max()) return true;
+
+    float delta = std::clamp(requested, 0.0f, 4000.0f) - anchor;
+    delta = std::clamp(delta, -minPosition, 4000.0f - maxPosition);
+    for (float* position : positions) *position += delta;
+    return true;
 }
 
 void ArmorHudModule::onDisable() {
@@ -506,29 +522,42 @@ void ArmorHudModule::clearRuntime() {
 }
 
 void ArmorHudModule::submitEditorElements(const ConfigSnapshot& config) {
-    std::vector<pl::modmenu::HudEditorElement> elements;
-    elements.reserve(SlotCount);
-    for (std::size_t i = 0; i < SlotCount; ++i) {
-        const SlotConfig& slot = config.slots[i];
-        if (!slot.enabled) continue;
-        pl::modmenu::HudEditorElement element;
-        element.elementId = HudElementIds[i];
-        element.displayName = HudElementNames[i];
-        element.positionKeyX = HudXKeys[i];
-        element.positionKeyY = HudYKeys[i];
-        element.x = slot.x;
-        element.y = slot.y;
-        const float widthScale = config.hotbarBackground ? HotbarCellWidth / VanillaItemSize : 1.0f;
-        const float heightScale = config.hotbarBackground ? HotbarCellHeight / VanillaItemSize : 1.0f;
-        element.width = std::max(1.0f, slot.size * widthScale);
-        element.height = std::max(1.0f, slot.size * heightScale);
-        element.gridSize = config.gridSize;
-        element.snapThreshold = config.snapThreshold;
-        element.gridGap = config.gridGap;
-        element.snapFlags = config.snapFlags;
-        elements.push_back(std::move(element));
+    const bool hasEnabledSlot = std::any_of(config.slots.begin(), config.slots.end(), [](const SlotConfig& slot) {
+        return slot.enabled;
+    });
+    if (!hasEnabledSlot) {
+        pl::modmenu::submitHudEditorElements(moduleId, std::span<const pl::modmenu::HudEditorElement>{});
+        return;
     }
-    pl::modmenu::submitHudEditorElements(moduleId, elements);
+
+    float minX = std::numeric_limits<float>::max();
+    float minY = std::numeric_limits<float>::max();
+    float maxX = std::numeric_limits<float>::lowest();
+    float maxY = std::numeric_limits<float>::lowest();
+    const float widthScale = config.hotbarBackground ? HotbarCellWidth / VanillaItemSize : 1.0f;
+    const float heightScale = config.hotbarBackground ? HotbarCellHeight / VanillaItemSize : 1.0f;
+    for (const SlotConfig& slot : config.slots) {
+        if (!slot.enabled) continue;
+        minX = std::min(minX, slot.x);
+        minY = std::min(minY, slot.y);
+        maxX = std::max(maxX, slot.x + std::max(1.0f, slot.size * widthScale));
+        maxY = std::max(maxY, slot.y + std::max(1.0f, slot.size * heightScale));
+    }
+
+    pl::modmenu::HudEditorElement element;
+    element.elementId = HudElementId;
+    element.displayName = "ArmorHUD";
+    element.positionKeyX = HudGroupPositionKeyX;
+    element.positionKeyY = HudGroupPositionKeyY;
+    element.x = minX;
+    element.y = minY;
+    element.width = std::max(1.0f, maxX - minX);
+    element.height = std::max(1.0f, maxY - minY);
+    element.gridSize = config.gridSize;
+    element.snapThreshold = config.snapThreshold;
+    element.gridGap = config.gridGap;
+    element.snapFlags = config.snapFlags;
+    pl::modmenu::submitHudEditorElements(moduleId, std::span<const pl::modmenu::HudEditorElement>(&element, 1));
 }
 
 void ArmorHudModule::renderNative(void* context, void* client) {
