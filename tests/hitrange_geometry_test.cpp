@@ -27,4 +27,16 @@ int main() {
     assert(!isWithinRange({0, 0, 0}, {3, 10, 4}, 4.9f));
     assert(isWithinRange({0, 0, 0}, {0, 100, 0}, 1.0f));
     assert(!isWithinRange({0, 0, 0}, {3, 0, 4}, 0.0f));
+
+    // Reach is measured to the hitbox surface from the player's center, not
+    // corner-to-corner between AABBs.
+    const bettertools::sdk::AABB playerBox{{-0.3f, 0.0f, -0.3f}, {0.3f, 1.8f, 0.3f}};
+    const bettertools::sdk::AABB targetBox{{0.0f, 0.0f, 0.0f}, {1.0f, 2.0f, 1.0f}};
+    assert(horizontalDistanceToBoxSquared({0, 0, 0}, playerBox) == 0);
+    assert(horizontalDistanceToBoxSquared({3, 0, 0}, targetBox) == 4);
+    assert(horizontalDistanceToBoxSquared({3, 0, 3}, targetBox) == 8);
+    assert(isWithinBoxRange({0, 0, 0}, targetBox, 2.9f));
+    assert(isWithinBoxRange({2.5f, 0, 0}, targetBox, 2.9f));
+    assert(!isWithinBoxRange({4.0f, 0, 0}, targetBox, 2.9f));
+    assert(!isWithinBoxRange({0, 0, 0}, targetBox, 0.0f));
 }

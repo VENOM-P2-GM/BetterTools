@@ -149,7 +149,11 @@ static void renderWorldOverlay(void* _this, void* screenContext) {
 
     bettertools::sdk::AABB localBox{};
     if (!getActorAABB(localPlayer, localBox)) return;
-    const Vec3 localFeet{localBox.min.x, localBox.min.y, localBox.min.z};
+    // The game measures reach from the player's position to the target's
+    // hitbox surface, so use the player's center rather than the AABB corner.
+    const Vec3 localCenter{(localBox.min.x + localBox.max.x) * 0.5f,
+                           localBox.min.y,
+                           (localBox.min.z + localBox.max.z) * 0.5f};
 
     const float search = std::max(64.0f, g_hitrangeMod->hitRange + 8.0f);
     const bettertools::sdk::NearbyActors nearby{
@@ -162,8 +166,8 @@ static void renderWorldOverlay(void* _this, void* screenContext) {
         });
     };
 
-    if (g_hitrangeMod->showSelfRange && (!occludedEnabled || !isOccluded(localFeet))) {
-        addCircle(localFeet, g_hitrangeMod->hitRange, g_hitrangeMod->colorSelfRange);
+    if (g_hitrangeMod->showSelfRange && (!occludedEnabled || !isOccluded(localCenter))) {
+        addCircle(localCenter, g_hitrangeMod->hitRange, g_hitrangeMod->colorSelfRange);
     }
 
     std::size_t drawn = 0;
@@ -179,8 +183,8 @@ static void renderWorldOverlay(void* _this, void* screenContext) {
         if (!getActorAABB(actor, box)) continue;
         const Vec3 feet{box.min.x, box.min.y, box.min.z};
         if (occludedEnabled && isOccluded(feet)) continue;
-        const bool inRange = bettertools::hitrange::isWithinRange(
-            localFeet, feet, g_hitrangeMod->hitRange);
+        const bool inRange = bettertools::hitrange::isWithinBoxRange(
+            localCenter, box, g_hitrangeMod->hitRange);
         addCircle(feet, g_hitrangeMod->hitRange,
                   inRange ? g_hitrangeMod->colorInRange : g_hitrangeMod->colorOutOfRange);
         ++drawn;

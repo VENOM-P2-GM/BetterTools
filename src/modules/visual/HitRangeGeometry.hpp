@@ -40,4 +40,22 @@ inline bool isWithinRange(Vec3 origin, Vec3 target, float range) {
     return horizontalDistanceSquared(origin, target) <= range * range;
 }
 
+// Squared horizontal distance from a point to the closest point of an AABB.
+// The game's attack reach is measured from the player's position to the
+// target's hitbox surface, not center-to-center, so indicators must use this
+// to avoid false "out of range" verdicts.
+inline float horizontalDistanceToBoxSquared(Vec3 origin, const sdk::AABB& box) {
+    const float cx = std::clamp(origin.x, box.min.x, box.max.x);
+    const float cz = std::clamp(origin.z, box.min.z, box.max.z);
+    const float dx = origin.x - cx;
+    const float dz = origin.z - cz;
+    return dx * dx + dz * dz;
+}
+
+// Whether the target hitbox lies within the given attack range of the origin.
+inline bool isWithinBoxRange(Vec3 origin, const sdk::AABB& box, float range) {
+    if (!std::isfinite(range) || range <= 0.0f) return false;
+    return horizontalDistanceToBoxSquared(origin, box) <= range * range;
+}
+
 }
