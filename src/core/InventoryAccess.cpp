@@ -44,6 +44,13 @@ void InventoryAccess::initialize() {
         memory::resolve(memory::SignatureId::ActorGetOffhandSlot));
 }
 
+std::span<std::byte> InventoryAccess::slots(const sdk::Player* player) const {
+    std::uintptr_t begin = 0;
+    std::size_t size = 0;
+    if (!inventorySlots(player, begin, size) || size == 0) return {};
+    return {reinterpret_cast<std::byte*>(begin), size * ItemStackSize};
+}
+
 int InventoryAccess::countItems(const sdk::Player* player, std::string_view identifierPart) const {
     if (!player) return 0;
     std::uintptr_t begin = 0;
