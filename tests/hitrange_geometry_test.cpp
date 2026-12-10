@@ -35,8 +35,9 @@ int main() {
     assert(horizontalDistanceToBoxSquared({0, 0, 0}, playerBox) == 0);
     assert(horizontalDistanceToBoxSquared({3, 0, 0}, targetBox) == 4);
     assert(horizontalDistanceToBoxSquared({3, 0, 3}, targetBox) == 8);
-    assert(isWithinBoxRange({0, 0, 0}, targetBox, 2.9f));
-    assert(isWithinBoxRange({2.5f, 0, 0}, targetBox, 2.9f));
-    assert(!isWithinBoxRange({4.0f, 0, 0}, targetBox, 2.9f));
+    assert(isWithinBoxRange({0, 0, 0}, targetBox, 3.0f));
+    assert(isWithinBoxRange({2.5f, 0, 0}, targetBox, 3.0f));
+    assert(isWithinBoxRange({4.0f, 0, 0}, targetBox, 3.0f)); // exactly at the boundary (3.0 blocks)
+    assert(!isWithinBoxRange({4.5f, 0, 0}, targetBox, 3.0f));
     assert(!isWithinBoxRange({0, 0, 0}, targetBox, 0.0f));
 }
