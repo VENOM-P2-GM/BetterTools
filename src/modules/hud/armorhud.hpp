@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <string_view>
 
 class ArmorHudModule : public Module {
 public:
@@ -17,6 +18,7 @@ public:
     void onDisable() override;
     void onFrame() override;
     void onMenuRegistered() override;
+    bool onMenuConfigChanged(std::string_view key, std::string_view value) override;
     void loadConfig(const nlohmann::json& j) override;
     void saveConfig(nlohmann::json& j) override;
 
@@ -61,48 +63,44 @@ private:
     mutable std::mutex m_configMutex;
     std::array<SlotRuntime, 6> m_runtime;
 
+    float m_slotSize = 32.0f;
+
     bool m_helmet = true;
     bool m_helmetDurability = true;
     float hudHelmetPosX = 24.0f;
     float hudHelmetPosY = 80.0f;
-    float m_helmetSize = 48.0f;
 
     bool m_chestplate = true;
     bool m_chestplateDurability = true;
     float hudChestplatePosX = 24.0f;
-    float hudChestplatePosY = 152.0f;
-    float m_chestplateSize = 48.0f;
+    float hudChestplatePosY = 116.0f;
 
     bool m_leggings = true;
     bool m_leggingsDurability = true;
     float hudLeggingsPosX = 24.0f;
-    float hudLeggingsPosY = 224.0f;
-    float m_leggingsSize = 48.0f;
+    float hudLeggingsPosY = 152.0f;
 
     bool m_boots = true;
     bool m_bootsDurability = true;
     float hudBootsPosX = 24.0f;
-    float hudBootsPosY = 296.0f;
-    float m_bootsSize = 48.0f;
+    float hudBootsPosY = 188.0f;
 
     bool m_offhand = true;
-    bool m_offhandDurability = true;
+    bool m_offhandDurability = false;
     float hudOffhandPosX = 24.0f;
-    float hudOffhandPosY = 368.0f;
-    float m_offhandSize = 48.0f;
+    float hudOffhandPosY = 224.0f;
 
-    bool m_mainhand = true;
-    bool m_mainhandDurability = true;
+    bool m_mainhand = false;
+    bool m_mainhandDurability = false;
     float hudMainhandPosX = 24.0f;
-    float hudMainhandPosY = 440.0f;
-    float m_mainhandSize = 48.0f;
+    float hudMainhandPosY = 260.0f;
 
     bool m_hotbarBackground = true;
-    bool m_showDamage = true;
+    bool m_showDamage = false;
     bool m_showRemaining = true;
     bool m_showMaxDurability = true;
-    bool m_showPercentage = true;
-    float m_durabilityTextSize = 14.0f;
+    bool m_showPercentage = false;
+    float m_durabilityTextSize = 12.0f;
     int m_durabilityTextPosition = 0;
     float m_durabilityTextGap = 4.0f;
     std::string m_textColor = "#FFFFFF";
