@@ -8,6 +8,7 @@
 
 #include <bettertools/memory/Signatures.hpp>
 #include <bettertools/sdk/Offsets.hpp>
+#include <pl/Logger.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -21,6 +22,12 @@
 #include <vector>
 
 namespace {
+
+// Shared tag so every diagnostic line shows up under the launcher's Logcat
+// Overlay filter "BetterTools".
+pl::log::Logger& logger() {
+    return pl::log::Logger::getOrCreate("BetterTools");
+}
 
 using SendToServerFn = void* (*)(void*, void*);
 using GetPacketSenderFn = void* (*)(void*);
@@ -147,10 +154,15 @@ void CommentHotkeyModule::onFrame() {
 
 void CommentHotkeyModule::queueComment(const std::string& text) {
     if (text.empty()) return;
-    std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_pendingComments.size() >= kMaxPendingComments)
-        m_pendingComments.erase(m_pendingComments.begin());
-    m_pendingComments.push_back(text);
+    std::size_t pending = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_pendingComments.size() >= kMaxPendingComments)
+            m_pendingComments.erase(m_pendingComments.begin());
+        m_pendingComments.push_back(text);
+        pending = m_pendingComments.size();
+    }
+    logger().debug("CommentHotkey: queued {} byte(s), {} pending", text.size(), pending);
 }
 
 void CommentHotkeyModule::applyDefaultCommentsLocked() {
@@ -430,18 +442,37 @@ void CommentHotkeyModule::saveConfig(nlohmann::json& j) {
 }
 
 void CommentHotkeyModule::sendTextPacket(const std::string& text) {
-    if (text.empty() || !resolvePacketFunctions()) return;
+    if (text.empty()) return;
+    if (!resolvePacketFunctions()) {
+        logger().warn("CommentHotkey: packet functions unavailable");
+        return;
+    }
 
     void* client = bettertools::core::gamehooks::clientInstance();
-    if (!client) return;
+    if (!client) {
+        logger().warn("CommentHotkey: no client instance, send skipped");
+        return;
+    }
     // Never send chat from outside a world (main menu, loading screens). The
     // getter may be unavailable on some builds; only enforce it when known.
-    if (g_getLocalPlayer && !g_getLocalPlayer(client)) return;
+    void* player = g_getLocalPlayer ? g_getLocalPlayer(client) : nullptr;
+    if (g_getLocalPlayer && !player) {
+        logger().debug("CommentHotkey: no local player, send skipped");
+        return;
+    }
 
+    // Breadcrumbs: the tombstone tells us where it crashed; the last line here
+    // tells us which step that was.
+    logger().debug("CommentHotkey: sending {} byte(s), client={} player={}",
+                   text.size(), client, player);
     std::shared_ptr<void> packet = g_createPacket(9); // TextPacket
-    if (!packet) return;
+    if (!packet) {
+        logger().error("CommentHotkey: TextPacket allocation failed");
+        return;
+    }
 
     void* raw = packet.get();
+    logger().debug("CommentHotkey: packet built at {}", raw);
     const std::uintptr_t payload = reinterpret_cast<std::uintptr_t>(raw) +
                                    bettertools::sdk::offsets::Packet::Size;
 
@@ -464,5 +495,11 @@ void CommentHotkeyModule::sendTextPacket(const std::string& text) {
         std::string(text);
 
     void* sender = g_getPacketSender(client);
-    if (sender) g_sendToServer(sender, raw);
+    if (!sender) {
+        logger().warn("CommentHotkey: no packet sender, send skipped");
+        return;
+    }
+    logger().debug("CommentHotkey: dispatching to {}", sender);
+    g_sendToServer(sender, raw);
+    logger().debug("CommentHotkey: send returned");
 }
