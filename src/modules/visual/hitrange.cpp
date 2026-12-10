@@ -155,7 +155,7 @@ static void renderWorldOverlay(void* _this, void* screenContext) {
                            localBox.min.y,
                            (localBox.min.z + localBox.max.z) * 0.5f};
 
-    const float search = std::max(64.0f, g_hitrangeMod->hitRange + 8.0f);
+    const float search = std::max(64.0f, HitRangeModule::kHitRange + 8.0f);
     const bettertools::sdk::NearbyActors nearby{
         static_cast<bettertools::sdk::Actor*>(localPlayer), {search, search, search}, kAllActorTypes};
     auto* region = s_isSolid ? client->region() : nullptr;
@@ -167,7 +167,7 @@ static void renderWorldOverlay(void* _this, void* screenContext) {
     };
 
     if (g_hitrangeMod->showSelfRange && (!occludedEnabled || !isOccluded(localCenter))) {
-        addCircle(localCenter, g_hitrangeMod->hitRange, g_hitrangeMod->colorSelfRange);
+        addCircle(localCenter, HitRangeModule::kHitRange, g_hitrangeMod->colorSelfRange);
     }
 
     std::size_t drawn = 0;
@@ -184,8 +184,8 @@ static void renderWorldOverlay(void* _this, void* screenContext) {
         const Vec3 feet{box.min.x, box.min.y, box.min.z};
         if (occludedEnabled && isOccluded(feet)) continue;
         const bool inRange = bettertools::hitrange::isWithinBoxRange(
-            localCenter, box, g_hitrangeMod->hitRange);
-        addCircle(feet, g_hitrangeMod->hitRange,
+            localCenter, box, HitRangeModule::kHitRange);
+        addCircle(feet, HitRangeModule::kHitRange,
                   inRange ? g_hitrangeMod->colorInRange : g_hitrangeMod->colorOutOfRange);
         ++drawn;
     }
@@ -243,8 +243,6 @@ void HitRangeModule::onDisable() {
 
 void HitRangeModule::loadConfig(const nlohmann::json& j) {
     Module::loadConfig(j);
-    const float range = j.value("hitRange", hitRange);
-    if (std::isfinite(range)) hitRange = std::clamp(range, 0.5f, 200.0f);
     showPlayers = j.value("showPlayers", showPlayers);
     showSelfRange = j.value("showSelfRange", showSelfRange);
     showEntities = j.value("showEntities", showEntities);
@@ -276,7 +274,6 @@ void HitRangeModule::loadConfig(const nlohmann::json& j) {
 
 void HitRangeModule::saveConfig(nlohmann::json& j) {
     Module::saveConfig(j);
-    j["hitRange"] = hitRange;
     j["showPlayers"] = showPlayers;
     j["showSelfRange"] = showSelfRange;
     j["showEntities"] = showEntities;

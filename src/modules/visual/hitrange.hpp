@@ -14,7 +14,9 @@ public:
     void loadConfig(const nlohmann::json& j) override;
     void saveConfig(nlohmann::json& j) override;
 
-    float hitRange = 2.9f;
+    // Fixed reach: 3.0 blocks — not configurable.
+    static constexpr float kHitRange = 3.0f;
+
     bool showPlayers = true;
     bool showSelfRange = true;
     bool showEntities = false;
