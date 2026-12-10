@@ -813,7 +813,7 @@ void ArmorHudModule::loadConfig(const nlohmann::json& j) {
         for (const auto& [key, expected] : layout) {
             if (!j.contains(key)) return false;
             try {
-                if (std::abs(j[key].get<float>() - expected) > 0.01f) return false;
+                if (std::abs(j[key].template get<float>() - expected) > 0.01f) return false;
             } catch (...) {
                 return false;
             }
