@@ -3,6 +3,14 @@
 #include "hud/inventoryhud.hpp"
 #include "hud/crosshair.hpp"
 #include "visual/hitbox.hpp"
+#include "misc/hitsound.hpp"
+#include "misc/commentkey.hpp"
+#include "misc/commandhotkey.hpp"
+#include "visual/wings.hpp"
+#include "visual/jumpcircle.hpp"
+#include "visual/damagecircle.hpp"
+#include "visual/hitrange.hpp"
+#include "hud/paperdoll.hpp"
 
 ModuleRegistry& ModuleRegistry::get() {
     static ModuleRegistry registry;
@@ -34,6 +42,12 @@ bool ModuleRegistry::onMouseEvent(int button, bool isDown) {
     return consumed;
 }
 
+bool ModuleRegistry::onKeyEvent(int key, bool isDown) {
+    bool consumed = false;
+    for (auto* module : mView) if (module->onKeyEvent(key, isDown)) consumed = true;
+    return consumed;
+}
+
 void ModuleRegistry::setKeybindBlocked(bool blocked) {
     mKeybindBlocked = blocked;
 }
@@ -49,4 +63,12 @@ void registerAllModules() {
     registry.emplace<InventoryHudModule>();
     registry.emplace<CrosshairModule>();
     registry.emplace<HitboxModule>();
+    registry.emplace<HitSoundModule>();
+    registry.emplace<CommentKey>();
+    registry.emplace<CommandHotkeyModule>();
+    registry.emplace<WingsModule>();
+    registry.emplace<PaperDollModule>();
+    registry.emplace<JumpCircleModule>();
+    registry.emplace<DamageCircleModule>();
+    registry.emplace<HitRangeModule>();
 }

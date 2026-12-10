@@ -25,6 +25,7 @@ public:
     virtual void onDisable()  {}
     virtual void onFrame()    {}
     virtual bool onMouseEvent(int button, bool isDown) { return false; }
+    virtual bool onKeyEvent(int key, bool isDown) { return false; }
     virtual bool onMenuConfigChanged(std::string_view key, std::string_view value) { return false; }
     virtual bool showInLegacyMenu(std::string_view key) const { return true; }
     virtual void onMenuRegistered() {}
