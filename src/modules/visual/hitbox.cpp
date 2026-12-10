@@ -123,7 +123,7 @@ static void renderWorldOverlay(void* _this, void* screenContext) {
         if (!lineCount) return;
         const auto drawPass = [&](bool thick) {
             s_tessBegin(tessellator, nullptr, thick ? 1 : 4,
-                        static_cast<int>(lineCount * (thick ? 6 : 2)), 0);
+                        static_cast<int>(lineCount * (thick ? 8 : 2)), 0);
             std::uint32_t previousColor = 0;
             const auto emit = [&](Vec3 point) {
                 s_tessVertex(tessellator, point.x - camX, point.y - camY, point.z - camZ);
@@ -176,11 +176,35 @@ static void renderWorldOverlay(void* _this, void* screenContext) {
          camera.z < localBox.min.z - 0.4f || camera.z > localBox.max.z + 0.4f ||
          camera.y < localBox.min.y - 0.5f || camera.y > localBox.max.y + 0.8f);
 
+    const bettertools::sdk::NearbyActors nearby{
+        static_cast<bettertools::sdk::Actor*>(localPlayer), {128.0f, 128.0f, 128.0f}, kAllActorTypes};
     void* selected = nullptr;
-    if (g_hitboxMod->hitboxIndicator && s_getHitResult && level) {
-        const void* hit = s_getHitResult(level);
+    if (g_hitboxMod->hitboxIndicator && level) {
+        const void* hit = s_getHitResult ? s_getHitResult(level) : nullptr;
+        if (!hit) hit = static_cast<bettertools::sdk::Level*>(level)->storedHitResult();
         if (hit && field<int>(hit, offsets::HitResult::mType) == 1) {
-            selected = field<void*>(hit, kPickedActorOffset);
+            const auto* picked = field<void*>(hit, kPickedActorOffset);
+            const auto point = field<Vec3>(hit, offsets::HitResult::mPos);
+            float nearest = 0.25f * 0.25f;
+            for (const auto& entry : nearby.entries()) {
+                auto* actor = entry.actor;
+                if (!actor || actor == localPlayer ||
+                    !(hasCategory(actor, 2) || (s_actorIsPlayer && s_actorIsPlayer(actor)))) continue;
+                if (s_actorIsInvisible && s_actorIsInvisible(actor)) continue;
+                if (picked == actor) {
+                    selected = actor;
+                    break;
+                }
+                // The native result does not always store a raw actor pointer.
+                // Use its confirmed in-range impact position in that case.
+                AABB box;
+                if (!getActorAABB(actor, box)) continue;
+                const float distance = geometry::distanceToBoxSquared(point, box);
+                if (distance < nearest) {
+                    nearest = distance;
+                    selected = actor;
+                }
+            }
         }
     }
 
@@ -246,8 +270,6 @@ static void renderWorldOverlay(void* _this, void* screenContext) {
     if (g_hitboxMod->showSelf && isThirdPerson) renderActor(localPlayer, g_hitboxMod->hitboxColor, false);
 
     if (g_hitboxMod->showPlayers || g_hitboxMod->showEntities || g_hitboxMod->showItems) {
-        const bettertools::sdk::NearbyActors nearby{
-            static_cast<bettertools::sdk::Actor*>(localPlayer), {128.0f, 128.0f, 128.0f}, kAllActorTypes};
         for (const auto& entry : nearby.entries()) {
             auto* actor = entry.actor;
             if (!actor || actor == localPlayer) continue;

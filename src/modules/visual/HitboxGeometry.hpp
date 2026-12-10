@@ -42,6 +42,13 @@ struct Sample {
     }
 };
 
+inline float distanceToBoxSquared(Vec3 point, Box box) {
+    const Vec3 closest{std::clamp(point.x, box.min.x, box.max.x),
+                       std::clamp(point.y, box.min.y, box.max.y),
+                       std::clamp(point.z, box.min.z, box.max.z)};
+    return squared(sub(point, closest));
+}
+
 // Traverse only cells crossed between the camera and the target. The start
 // and end cells are excluded (the camera or entity can overlap a block).
 template <class IsSolid>
@@ -75,7 +82,7 @@ bool occluded(Vec3 start, Vec3 end, IsSolid isSolid) {
     return false;
 }
 
-inline std::array<Vec3, 6> ribbon(Vec3 a, Vec3 b, Vec3 camera, float halfWidth) {
+inline std::array<Vec3, 8> ribbon(Vec3 a, Vec3 b, Vec3 camera, float halfWidth) {
     const Vec3 d = sub(b, a);
     const Vec3 view = sub(camera, scale(add(a, b), 0.5f));
     const Vec3 normal{d.y * view.z - d.z * view.y, d.z * view.x - d.x * view.z,
@@ -83,6 +90,7 @@ inline std::array<Vec3, 6> ribbon(Vec3 a, Vec3 b, Vec3 camera, float halfWidth) 
     const float length = std::sqrt(squared(normal));
     const Vec3 n = length > 1e-6f ? scale(normal, halfWidth / length) : Vec3{};
     const Vec3 ap = add(a, n), am = sub(a, n), bp = add(b, n), bm = sub(b, n);
-    return {ap, am, bp, bp, am, bm};
+    // Mode 1 consumes independent quads, not triangle lists.
+    return {ap, am, bm, bp, bp, bm, am, ap};
 }
 }
