@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Module.hpp"
-#include <bedrocktools/sdk/Types.hpp>
+#include <bettertools/sdk/Types.hpp>
 
 class PlayerCoordsModule : public Module {
 public:
@@ -15,10 +15,10 @@ public:
     void loadConfig(const nlohmann::json& j) override;
     void saveConfig(nlohmann::json& j) override;
     
-    void updateCoords(const bedrocktools::sdk::Vec3& pos);
+    void updateCoords(const bettertools::sdk::Vec3& pos);
 
 private:
-    bedrocktools::sdk::Vec3  m_currentPos;
+    bettertools::sdk::Vec3  m_currentPos;
     float hudPosX = 20.0f;
     float hudPosY = 60.0f;
     bool isHudModule = true;

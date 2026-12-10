@@ -16,6 +16,6 @@ public:
 private:
     void applySettings();
 
-    bedrocktools::feature::coloredlights::Settings mSettings{};
+    bettertools::feature::coloredlights::Settings mSettings{};
     bool mInstalled = false;
 };

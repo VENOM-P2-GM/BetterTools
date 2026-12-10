@@ -1,12 +1,12 @@
 #include "TerrainBuild.hpp"
 
 #include "memory/Hooks.hpp"
-#include <bedrocktools/memory/Signatures.hpp>
+#include <bettertools/memory/Signatures.hpp>
 #include <atomic>
 #include <mutex>
 #include <utility>
 
-namespace bedrocktools::core::terrain {
+namespace bettertools::core::terrain {
 namespace {
 
 using BuildFn = void (*)(sdk::RenderChunkBuilder*, const sdk::RenderChunkGeometry*, bool, int, bool, const void*);

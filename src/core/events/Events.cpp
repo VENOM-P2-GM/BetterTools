@@ -1,6 +1,6 @@
-#include <bedrocktools/events/EventBus.hpp>
+#include <bettertools/events/EventBus.hpp>
 
-namespace bedrocktools::events {
+namespace bettertools::events {
 
 EventBus& bus() {
     static EventBus instance;

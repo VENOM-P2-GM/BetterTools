@@ -1,11 +1,11 @@
-#include <bedrocktools/sdk/render/HashedString.hpp>
+#include <bettertools/sdk/render/HashedString.hpp>
 #include "mappreview.hpp"
 #include "core/PreviewSelection.hpp"
 #include "core/UiRenderPass.hpp"
 #include "core/RenderState.hpp"
 #include "core/memory/Hooks.hpp"
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/sdk/Offsets.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/Offsets.hpp>
 
 #include <algorithm>
 #include <array>
@@ -52,7 +52,7 @@ struct Color {
 };
 }
 
-using bedrocktools::sdk::HashedString;
+using bettertools::sdk::HashedString;
 
 struct MaterialPtr {
   void *sharedPtrData[2]{nullptr, nullptr};
@@ -119,7 +119,7 @@ std::array<std::uint32_t, MapPixelCount> pixels{};
 std::vector<MapRect> cachedRects;
 RenderHoverBoxFn renderHoverBoxOriginal = nullptr;
 bool hooksInstalled = false;
-bedrocktools::hooks::Handle renderHoverBoxHandle = nullptr;
+bettertools::hooks::Handle renderHoverBoxHandle = nullptr;
 
 std::uintptr_t resolveAdrp(std::uint32_t *instructions, std::size_t count,
                            std::uint32_t targetRegister) {
@@ -167,7 +167,7 @@ MaterialPtr getMaterial(const char *name) {
     return {};
   HashedString materialName(name);
   using Fn = void (*)(MaterialPtr*, void*, const HashedString*);
-  const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::RenderMaterialGroupGetMaterial);
+  const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::RenderMaterialGroupGetMaterial);
   MaterialPtr material;
   if (address) reinterpret_cast<Fn>(address)(&material, reinterpret_cast<void*>(renderMaterialGroup), &materialName);
   return material;
@@ -183,7 +183,7 @@ void *getStackUserData(ItemStackBase *stack) {
     return nullptr;
   return *reinterpret_cast<void **>(
       reinterpret_cast<std::byte *>(stack) +
-      bedrocktools::sdk::offsets::MapPreview::ItemStackBaseUserData);
+      bettertools::sdk::offsets::MapPreview::ItemStackBaseUserData);
 }
 
 void *treeFindNode(void *compound, const char *key, std::size_t length) {
@@ -192,9 +192,9 @@ void *treeFindNode(void *compound, const char *key, std::size_t length) {
   NbtTreeKey searchKey{key, length};
   auto *base = reinterpret_cast<std::byte *>(compound);
   void *treeRoot =
-      base + bedrocktools::sdk::offsets::MapPreview::CompoundTagTreeRoot;
+      base + bettertools::sdk::offsets::MapPreview::CompoundTagTreeRoot;
   void *treeEnd =
-      base + bedrocktools::sdk::offsets::MapPreview::CompoundTagTreeEnd;
+      base + bettertools::sdk::offsets::MapPreview::CompoundTagTreeEnd;
   void *node = nbtTreeFind(treeRoot, &searchKey);
   return node == treeEnd ? nullptr : node;
 }
@@ -205,11 +205,11 @@ bool getMapUuid(void *compound, std::int64_t &uuid) {
     return false;
   if (*reinterpret_cast<std::uint32_t *>(
           reinterpret_cast<std::byte *>(node) +
-          bedrocktools::sdk::offsets::MapPreview::NbtNodeType) != 4)
+          bettertools::sdk::offsets::MapPreview::NbtNodeType) != 4)
     return false;
   uuid = *reinterpret_cast<std::int64_t *>(
       reinterpret_cast<std::byte *>(node) +
-      bedrocktools::sdk::offsets::MapPreview::NbtNodeNumericValue);
+      bettertools::sdk::offsets::MapPreview::NbtNodeNumericValue);
   return true;
 }
 
@@ -290,7 +290,7 @@ bool copyMapPixels(void *mapData) {
   if (!mapData)
     return false;
   auto *base = reinterpret_cast<std::byte *>(mapData) +
-               bedrocktools::sdk::offsets::MapPreview::MapItemSavedDataPixels;
+               bettertools::sdk::offsets::MapPreview::MapItemSavedDataPixels;
   auto *begin = *reinterpret_cast<const std::uint32_t *const *>(base);
   auto *end =
       *reinterpret_cast<const std::uint32_t *const *>(base + sizeof(void *));
@@ -371,16 +371,16 @@ void drawMap(void *context, float x, float y, float scale) {
   auto *contextBase = reinterpret_cast<std::byte *>(context);
   void *screenContext = *reinterpret_cast<void **>(
       contextBase +
-      bedrocktools::sdk::offsets::MapPreview::MinecraftUIRenderContextScreenContext);
+      bettertools::sdk::offsets::MapPreview::MinecraftUIRenderContextScreenContext);
   if (!screenContext)
     return;
   auto *screenBase = reinterpret_cast<std::byte *>(screenContext);
   void *tessellator = *reinterpret_cast<void **>(
-      screenBase + bedrocktools::sdk::offsets::ScreenContext::mTessellator);
+      screenBase + bettertools::sdk::offsets::ScreenContext::mTessellator);
   if (!tessellator)
     return;
 
-  bedrocktools::core::ScopedShaderColor shaderColor(screenContext);
+  bettertools::core::ScopedShaderColor shaderColor(screenContext);
   if (!shaderColor) return;
   std::size_t quadCount = cachedRects.size() + 2;
   int vertexCount = static_cast<int>(quadCount * 4);
@@ -403,15 +403,15 @@ void drawMap(void *context, float x, float y, float scale) {
              {rect.r, rect.g, rect.b, rect.a});
   }
 
-  std::array<std::byte, bedrocktools::sdk::offsets::MapPreview::RenderMeshDataSize> renderData{};
+  std::array<std::byte, bettertools::sdk::offsets::MapPreview::RenderMeshDataSize> renderData{};
   renderMeshImmediately(screenContext, tessellator, &uiFillMaterial, renderData.data());
 }
 
-bedrocktools::hooks::Handle hookSignature(bedrocktools::memory::SignatureId id, void **original, void *replacement) {
-    const auto target = bedrocktools::memory::resolve(id);
+bettertools::hooks::Handle hookSignature(bettertools::memory::SignatureId id, void **original, void *replacement) {
+    const auto target = bettertools::memory::resolve(id);
   if (!target)
     return nullptr;
-  return bedrocktools::hooks::install(reinterpret_cast<void *>(target), replacement, original);
+  return bettertools::hooks::install(reinterpret_cast<void *>(target), replacement, original);
 }
 
 void renderHoverBoxHook(void *self, void *context, void *client, void *area, float value) {
@@ -422,8 +422,8 @@ void renderHoverBoxHook(void *self, void *context, void *client, void *area, flo
   auto *base = reinterpret_cast<std::byte *>(self);
   if (!moduleInstance || !moduleInstance->enabled) return;
   MapPreviewHandleHoverAnchor(
-      *reinterpret_cast<float *>(base + bedrocktools::sdk::offsets::MapPreview::HoverRendererCursorX),
-      *reinterpret_cast<float *>(base + bedrocktools::sdk::offsets::MapPreview::HoverRendererCursorY));
+      *reinterpret_cast<float *>(base + bettertools::sdk::offsets::MapPreview::HoverRendererCursorX),
+      *reinterpret_cast<float *>(base + bettertools::sdk::offsets::MapPreview::HoverRendererCursorY));
 }
 
 void renderPass(void* context, void*) {
@@ -448,38 +448,38 @@ namespace {
 
 bool installMapPreviewHooks() {
   if (hooksInstalled) return true;
-  nbtTreeFind = reinterpret_cast<NbtTreeFindFn>(bedrocktools::memory::resolve(
-      bedrocktools::memory::SignatureId::NbtTreeFind));
+  nbtTreeFind = reinterpret_cast<NbtTreeFindFn>(bettertools::memory::resolve(
+      bettertools::memory::SignatureId::NbtTreeFind));
   levelGetMapSavedDataByTag = reinterpret_cast<LevelGetMapSavedDataByTagFn>(
-      bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::LevelGetMapSavedDataByTag));
-  levelRequestMapInfo = reinterpret_cast<LevelRequestMapInfoFn>(bedrocktools::memory::resolve(
-      bedrocktools::memory::SignatureId::LevelRequestMapInfo));
-  tessellatorBegin = reinterpret_cast<TessellatorBeginFn>(bedrocktools::memory::resolve(
-      bedrocktools::memory::SignatureId::TessellatorBegin));
-  tessellatorColor = reinterpret_cast<TessellatorColorFn>(bedrocktools::memory::resolve(
-      bedrocktools::memory::SignatureId::TessellatorColor));
-  tessellatorVertex = reinterpret_cast<TessellatorVertexFn>(bedrocktools::memory::resolve(
-      bedrocktools::memory::SignatureId::TessellatorVertex));
-  std::uintptr_t renderMesh = bedrocktools::memory::resolve(
-      bedrocktools::memory::SignatureId::MeshHelpersRenderMeshImmediately2);
+      bettertools::memory::resolve(bettertools::memory::SignatureId::LevelGetMapSavedDataByTag));
+  levelRequestMapInfo = reinterpret_cast<LevelRequestMapInfoFn>(bettertools::memory::resolve(
+      bettertools::memory::SignatureId::LevelRequestMapInfo));
+  tessellatorBegin = reinterpret_cast<TessellatorBeginFn>(bettertools::memory::resolve(
+      bettertools::memory::SignatureId::TessellatorBegin));
+  tessellatorColor = reinterpret_cast<TessellatorColorFn>(bettertools::memory::resolve(
+      bettertools::memory::SignatureId::TessellatorColor));
+  tessellatorVertex = reinterpret_cast<TessellatorVertexFn>(bettertools::memory::resolve(
+      bettertools::memory::SignatureId::TessellatorVertex));
+  std::uintptr_t renderMesh = bettertools::memory::resolve(
+      bettertools::memory::SignatureId::MeshHelpersRenderMeshImmediately2);
   renderMeshImmediately = reinterpret_cast<RenderMeshImmediatelyFn>(renderMesh);
-  std::uintptr_t materialGroupSignature = bedrocktools::memory::resolve(
-      bedrocktools::memory::SignatureId::RenderMaterialGroupCommon);
+  std::uintptr_t materialGroupSignature = bettertools::memory::resolve(
+      bettertools::memory::SignatureId::RenderMaterialGroupCommon);
   if (materialGroupSignature) {
     std::uintptr_t groupAddress =
         resolveAdrp(reinterpret_cast<std::uint32_t *>(materialGroupSignature), 2, 0);
     if (groupAddress)
       renderMaterialGroup =
-          groupAddress + bedrocktools::sdk::offsets::MaterialGroup::mRenderMaterialGroupOffset;
+          groupAddress + bettertools::sdk::offsets::MaterialGroup::mRenderMaterialGroupOffset;
   }
-  renderHoverBoxHandle = hookSignature(bedrocktools::memory::SignatureId::HoverTextRendererRenderHoverBox, reinterpret_cast<void **>(&renderHoverBoxOriginal),
+  renderHoverBoxHandle = hookSignature(bettertools::memory::SignatureId::HoverTextRendererRenderHoverBox, reinterpret_cast<void **>(&renderHoverBoxOriginal),
       reinterpret_cast<void *>(renderHoverBoxHook));
-  bedrocktools::core::preview::initialize();
+  bettertools::core::preview::initialize();
   hooksInstalled = nbtTreeFind && levelGetMapSavedDataByTag
       && tessellatorBegin && tessellatorColor && tessellatorVertex && renderMeshImmediately
-      && renderMaterialGroup && bedrocktools::core::uirender::subscribe(renderPass);
+      && renderMaterialGroup && bettertools::core::uirender::subscribe(renderPass);
   if (!hooksInstalled) {
-    if (renderHoverBoxHandle) bedrocktools::hooks::remove(renderHoverBoxHandle);
+    if (renderHoverBoxHandle) bettertools::hooks::remove(renderHoverBoxHandle);
     renderHoverBoxHandle = nullptr;
     renderHoverBoxOriginal = nullptr;
   }
@@ -487,7 +487,7 @@ bool installMapPreviewHooks() {
 }
 
 void removeMapPreviewHooks() {
-  if (renderHoverBoxHandle) bedrocktools::hooks::remove(renderHoverBoxHandle);
+  if (renderHoverBoxHandle) bettertools::hooks::remove(renderHoverBoxHandle);
   renderHoverBoxHandle = nullptr;
   renderHoverBoxOriginal = nullptr;
   uiFillMaterial = {};
@@ -498,7 +498,7 @@ void removeMapPreviewHooks() {
 }
 
 void MapPreviewModule::onInit() {
-  bedrocktools::core::preview::initialize();
+  bettertools::core::preview::initialize();
 }
 
 void MapPreviewModule::onEnable() {
@@ -541,7 +541,7 @@ void MapPreviewHandleHoverAnchor(float x, float y) {
 void MapPreviewRender(void *context) {
   if (!moduleInstance || !moduleInstance->enabled || !context)
     return;
-  const auto selection = bedrocktools::core::preview::current(context);
+  const auto selection = bettertools::core::preview::current(context);
   auto* stack = static_cast<ItemStackBase*>(selection.stack);
   std::int64_t uuid = 0;
   if (!selection.level || !stack || !getMapUuid(getStackUserData(stack), uuid)) {
@@ -573,7 +573,7 @@ void MapPreviewRender(void *context) {
     y = std::max(0.0f, selectedAnchorY + AnchorYOffset);
   }
   struct Clip { float x0, x1, y0, y1; };
-  const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextGetFullClippingRectangle);
+  const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextGetFullClippingRectangle);
   if (context && address) {
     auto clip = reinterpret_cast<Clip (*)(void*)>(address)(context);
     const float width = MapWidth * scale + FramePadding * 2.0f;

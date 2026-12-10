@@ -1,21 +1,21 @@
 #include "UiRenderPass.hpp"
 #include "core/memory/Hooks.hpp"
-#include <bedrocktools/memory/Signatures.hpp>
+#include <bettertools/memory/Signatures.hpp>
 #include <array>
 #include <atomic>
 #include <mutex>
 #include <cstdint>
 #include <string>
 
-namespace bedrocktools::core::uirender {
+namespace bettertools::core::uirender {
 namespace {
 
 using DrawTextFn = void (*)(void*, void*, const void*, std::string&&, const void*, float, std::uint8_t, const void*, const void*);
 using FinishFn = void (*)(void*);
 DrawTextFn drawTextOriginal = nullptr;
 FinishFn finishOriginal = nullptr;
-bedrocktools::hooks::Handle textHook = nullptr;
-bedrocktools::hooks::Handle finishHook = nullptr;
+bettertools::hooks::Handle textHook = nullptr;
+bettertools::hooks::Handle finishHook = nullptr;
 std::array<Callback, 8> callbacks{};
 std::atomic_size_t callbackCount{0};
 std::mutex registrationMutex;
@@ -50,13 +50,13 @@ void finish(void* context) {
 
 bool install() {
     if (finishHook) return true;
-    const auto target = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextFinish);
+    const auto target = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextFinish);
     if (!target) return false;
-    finishHook = bedrocktools::hooks::install(reinterpret_cast<void*>(target),
+    finishHook = bettertools::hooks::install(reinterpret_cast<void*>(target),
         reinterpret_cast<void*>(finish), reinterpret_cast<void**>(&finishOriginal));
     if (!finishHook) return false;
-    const auto text = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextDrawText);
-    if (text) textHook = bedrocktools::hooks::install(reinterpret_cast<void*>(text),
+    const auto text = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextDrawText);
+    if (text) textHook = bettertools::hooks::install(reinterpret_cast<void*>(text),
         reinterpret_cast<void*>(drawText), reinterpret_cast<void**>(&drawTextOriginal));
     return true;
 }

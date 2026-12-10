@@ -28,21 +28,21 @@ ColoredLightsModule::ColoredLightsModule()
 
 void ColoredLightsModule::onEnable() {
     if (!mInstalled) {
-        mInstalled = bedrocktools::feature::coloredlights::install(mSettings);
+        mInstalled = bettertools::feature::coloredlights::install(mSettings);
         return;
     }
-    bedrocktools::feature::coloredlights::updateSettings(mSettings);
-    bedrocktools::feature::coloredlights::setActive(true);
+    bettertools::feature::coloredlights::updateSettings(mSettings);
+    bettertools::feature::coloredlights::setActive(true);
 }
 
 void ColoredLightsModule::onDisable() {
-    if (mInstalled) bedrocktools::feature::coloredlights::setActive(false);
+    if (mInstalled) bettertools::feature::coloredlights::setActive(false);
 }
 
 void ColoredLightsModule::applySettings() {
     mSettings.colorIntensity = std::clamp(mSettings.colorIntensity, 0.0f, 1.0f);
     mSettings.lightSpread = std::clamp(mSettings.lightSpread, 0.5f, 1.5f);
-    if (mInstalled) bedrocktools::feature::coloredlights::updateSettings(mSettings);
+    if (mInstalled) bettertools::feature::coloredlights::updateSettings(mSettings);
 }
 
 bool ColoredLightsModule::onMenuConfigChanged(std::string_view key, std::string_view value) {

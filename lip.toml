@@ -1,12 +1,12 @@
 format = 4
-id = "github.com/QYCottage/BedrockTools"
+id = "github.com/VENOM-P2-GM/BetterTools"
 version = "1.5.16"
 
 [info]
-name = "BedrockTools"
+name = "BetterTools"
 description = "Utility, HUD, player, and visual modules for Minecraft Bedrock on Android."
 tags = ["utility", "hud", "visual"]
-logo = "https://raw.githubusercontent.com/QYCottage/BedrockTools/refs/heads/main/assets/bedrocktools.png"
+logo = "https://raw.githubusercontent.com/VENOM-P2-GM/BetterTools/refs/heads/main/assets/bettertools.png"
 
 [[variants.""]]
 side = "client"
@@ -14,4 +14,4 @@ platform = "android-arm64"
 
 [[variants."".assets]]
 type = "mcmod"
-urls = ["https://{{id}}/releases/download/v{{version}}/BedrockTools.mcmod"]
+urls = ["https://{{id}}/releases/download/v{{version}}/BetterTools.mcmod"]

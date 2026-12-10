@@ -1,10 +1,10 @@
 #include "autogg.hpp"
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/sdk/Offsets.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/Offsets.hpp>
 #include "core/memory/Hooks.hpp"
 #include "core/GameHooks.hpp"
 #include "core/DelayedAction.hpp"
-#include <bedrocktools/events/EventBus.hpp>
+#include <bettertools/events/EventBus.hpp>
 #include <pl/ModMenuConfig.hpp>
 #include <algorithm>
 #include <string>
@@ -14,7 +14,7 @@
 
 AutoGG* AutoGG::instance = nullptr;
 
-static bedrocktools::core::DelayedAction sGGAction;
+static bettertools::core::DelayedAction sGGAction;
 
 AutoGG::AutoGG() : Module("AutoGG", "Automatically says GG at the end of a game.") {
     instance = this;
@@ -36,7 +36,7 @@ static std::shared_ptr<void> (*createPacket)(int id) = nullptr;
 static void scheduleGG() {
     AutoGG* mod = AutoGG::instance;
     if (!mod || !mod->enabled || !getLocalPlayer) return;
-    void* client = bedrocktools::core::gamehooks::clientInstance();
+    void* client = bettertools::core::gamehooks::clientInstance();
     void* player = client ? getLocalPlayer(client) : nullptr;
     sGGAction.schedule(client, player, mod->delaySeconds, mod->ggMessage);
 }
@@ -45,43 +45,43 @@ static void sendGGCommand(const std::string& message) {
     if (!AutoGG::instance || !AutoGG::instance->enabled) return;
     
     
-    if (!sendToServer) sendToServer = (decltype(sendToServer)) bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::LoopbackPacketSenderSendToServer);
-    if (!getPacketSender) getPacketSender = (decltype(getPacketSender)) bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ClientInstanceGetPacketSender);
-    if (!createPacket) createPacket = (decltype(createPacket)) bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftPacketsCreatePacket);
+    if (!sendToServer) sendToServer = (decltype(sendToServer)) bettertools::memory::resolve(bettertools::memory::SignatureId::LoopbackPacketSenderSendToServer);
+    if (!getPacketSender) getPacketSender = (decltype(getPacketSender)) bettertools::memory::resolve(bettertools::memory::SignatureId::ClientInstanceGetPacketSender);
+    if (!createPacket) createPacket = (decltype(createPacket)) bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftPacketsCreatePacket);
     
-    if (!createPacket || !sendToServer || !getPacketSender || !bedrocktools::core::gamehooks::clientInstance()) return;
+    if (!createPacket || !sendToServer || !getPacketSender || !bettertools::core::gamehooks::clientInstance()) return;
 
     std::shared_ptr<void> pktSp = createPacket(9); 
     
     void* pkt = pktSp.get();
     if (!pkt) return;
     
-    uintptr_t payload = (uintptr_t)pkt + bedrocktools::sdk::offsets::Packet::Size;
+    uintptr_t payload = (uintptr_t)pkt + bettertools::sdk::offsets::Packet::Size;
     
-    std::string* msgOnlyStr = reinterpret_cast<std::string*>(payload + bedrocktools::sdk::offsets::TextPacketPayload::MessageOnly::mMessage);
+    std::string* msgOnlyStr = reinterpret_cast<std::string*>(payload + bettertools::sdk::offsets::TextPacketPayload::MessageOnly::mMessage);
     msgOnlyStr->~basic_string();
 
-    *reinterpret_cast<uint32_t*>(payload + bedrocktools::sdk::offsets::TextPacketPayload::mVariantIndex) = 1;
+    *reinterpret_cast<uint32_t*>(payload + bettertools::sdk::offsets::TextPacketPayload::mVariantIndex) = 1;
 
-    *reinterpret_cast<uint8_t*>(payload + bedrocktools::sdk::offsets::TextPacketPayload::AuthorAndMessage::mType) = 1;
-    new ((void*)(payload + bedrocktools::sdk::offsets::TextPacketPayload::AuthorAndMessage::mAuthor)) std::string("");
-    new ((void*)(payload + bedrocktools::sdk::offsets::TextPacketPayload::AuthorAndMessage::mMessage)) std::string(message);
+    *reinterpret_cast<uint8_t*>(payload + bettertools::sdk::offsets::TextPacketPayload::AuthorAndMessage::mType) = 1;
+    new ((void*)(payload + bettertools::sdk::offsets::TextPacketPayload::AuthorAndMessage::mAuthor)) std::string("");
+    new ((void*)(payload + bettertools::sdk::offsets::TextPacketPayload::AuthorAndMessage::mMessage)) std::string(message);
     
     
-    void* sender = getPacketSender(bedrocktools::core::gamehooks::clientInstance());
+    void* sender = getPacketSender(bettertools::core::gamehooks::clientInstance());
     if (sender) {
         sendToServer(sender, pkt);
     }
 }
 
 static std::string getTextPacketMessage(void* packet) {
-    uintptr_t payload = (uintptr_t)packet + bedrocktools::sdk::offsets::Packet::Size;
-    uint32_t variantIndex = *reinterpret_cast<uint32_t*>(payload + bedrocktools::sdk::offsets::TextPacketPayload::mVariantIndex);
+    uintptr_t payload = (uintptr_t)packet + bettertools::sdk::offsets::Packet::Size;
+    uint32_t variantIndex = *reinterpret_cast<uint32_t*>(payload + bettertools::sdk::offsets::TextPacketPayload::mVariantIndex);
     
     if (variantIndex == 1) {
-        return *reinterpret_cast<std::string*>(payload + bedrocktools::sdk::offsets::TextPacketPayload::AuthorAndMessage::mMessage);
+        return *reinterpret_cast<std::string*>(payload + bettertools::sdk::offsets::TextPacketPayload::AuthorAndMessage::mMessage);
     } else if (variantIndex == 0 || variantIndex == 2) {
-        return *reinterpret_cast<std::string*>(payload + bedrocktools::sdk::offsets::TextPacketPayload::MessageOnly::mMessage);
+        return *reinterpret_cast<std::string*>(payload + bettertools::sdk::offsets::TextPacketPayload::MessageOnly::mMessage);
     }
     return "";
 }
@@ -139,11 +139,11 @@ static void onHandleSetTitlePacket(void* handler, void* source, void* packet) {
     }
 
     if (AutoGG::instance && AutoGG::instance->enabled) {
-        uintptr_t payload = (uintptr_t)packet + bedrocktools::sdk::offsets::Packet::Size;
-        int packetType = *reinterpret_cast<int*>(payload + bedrocktools::sdk::offsets::SetTitlePacketPayload::mType);
+        uintptr_t payload = (uintptr_t)packet + bettertools::sdk::offsets::Packet::Size;
+        int packetType = *reinterpret_cast<int*>(payload + bettertools::sdk::offsets::SetTitlePacketPayload::mType);
         
         if (packetType == 0 || packetType == 1) {
-            std::string text = *reinterpret_cast<std::string*>(payload + bedrocktools::sdk::offsets::SetTitlePacketPayload::mTitleText);
+            std::string text = *reinterpret_cast<std::string*>(payload + bettertools::sdk::offsets::SetTitlePacketPayload::mTitleText);
             if (checkTitle(text)) {
                 scheduleGG();
             }
@@ -172,8 +172,8 @@ static void onChangeDimension(void* player, void* packet) {
 }
 
 void AutoGG::onInit() {
-    getLocalPlayer = reinterpret_cast<decltype(getLocalPlayer)>(bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ClientInstanceGetLocalPlayer));
-    bedrocktools::events::bus().subscribe<bedrocktools::events::ClientInstanceUpdateEvent>([](auto& event) {
+    getLocalPlayer = reinterpret_cast<decltype(getLocalPlayer)>(bettertools::memory::resolve(bettertools::memory::SignatureId::ClientInstanceGetLocalPlayer));
+    bettertools::events::bus().subscribe<bettertools::events::ClientInstanceUpdateEvent>([](auto& event) {
         if (!AutoGG::instance || !AutoGG::instance->enabled) {
             sGGAction.cancel();
             return;
@@ -184,19 +184,19 @@ void AutoGG::onInit() {
         if (message) sendGGCommand(*message);
     });
 
-    uintptr_t setTitleAddr = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ClientNetworkHandlerHandleSetTitle);
+    uintptr_t setTitleAddr = bettertools::memory::resolve(bettertools::memory::SignatureId::ClientNetworkHandlerHandleSetTitle);
     if (setTitleAddr) {
-        bedrocktools::hooks::install((void*)setTitleAddr, (void*)onHandleSetTitlePacket, (void**)&onHandleSetTitlePacket_orig);
+        bettertools::hooks::install((void*)setTitleAddr, (void*)onHandleSetTitlePacket, (void**)&onHandleSetTitlePacket_orig);
     }
     
-    uintptr_t setTxtAddr = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ClientNetworkHandlerHandleText);
+    uintptr_t setTxtAddr = bettertools::memory::resolve(bettertools::memory::SignatureId::ClientNetworkHandlerHandleText);
     if (setTxtAddr) {
-        bedrocktools::hooks::install((void*)setTxtAddr, (void*)onHandleTextPacket, (void**)&onHandleTextPacket_orig);
+        bettertools::hooks::install((void*)setTxtAddr, (void*)onHandleTextPacket, (void**)&onHandleTextPacket_orig);
     }
 
-    uintptr_t dimensionAddr = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::LocalPlayerChangeDimension);
+    uintptr_t dimensionAddr = bettertools::memory::resolve(bettertools::memory::SignatureId::LocalPlayerChangeDimension);
     if (dimensionAddr) {
-        bedrocktools::hooks::install((void*)dimensionAddr, (void*)onChangeDimension, (void**)&onChangeDimension_orig);
+        bettertools::hooks::install((void*)dimensionAddr, (void*)onChangeDimension, (void**)&onChangeDimension_orig);
     }
 }
 

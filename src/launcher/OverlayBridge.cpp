@@ -10,12 +10,12 @@
 #include <mutex>
 #include <type_traits>
 
-namespace bedrocktools::launcher {
+namespace bettertools::launcher {
 namespace {
 
-constexpr const char* moduleId = "bedrocktools.Freelook";
-constexpr const char* buttonId = "bedrocktools.Freelook.Button";
-constexpr const char* positionKey = "external_button:bedrocktools.Freelook.Button";
+constexpr const char* moduleId = "bettertools.Freelook";
+constexpr const char* buttonId = "bettertools.Freelook.Button";
+constexpr const char* positionKey = "external_button:bettertools.Freelook.Button";
 JavaVM* javaVm = nullptr;
 std::atomic_bool ready{false};
 std::atomic_bool queued{false};
@@ -124,7 +124,7 @@ public:
         if (env) {
             if (env->ExceptionCheck()) {
                 env->ExceptionClear();
-                pl::log::Logger::getOrCreate("BedrockTools").error("Freelook overlay bridge Java call failed");
+                pl::log::Logger::getOrCreate("BetterTools").error("Freelook overlay bridge Java call failed");
             }
             env->PopLocalFrame(nullptr);
         }
@@ -217,7 +217,7 @@ void JNICALL runTask(JNIEnv* env, jobject) {
         }
     } catch (const JavaFailure&) {
         env->ExceptionClear();
-        pl::log::Logger::getOrCreate("BedrockTools").error("Freelook overlay refresh failed");
+        pl::log::Logger::getOrCreate("BetterTools").error("Freelook overlay refresh failed");
     }
     env->PopLocalFrame(nullptr);
     queued.store(false, std::memory_order_release);
@@ -260,7 +260,7 @@ void initializeOverlayBridge(JavaVM* vm) {
         Java java(env);
         auto manager = env->FindClass("org/levimc/launcher/core/mods/inbuilt/overlay/InbuiltOverlayManager");
         if (!manager) return;
-        auto task = env->FindClass("bedrocktools/OverlayTask");
+        auto task = env->FindClass("bettertools/OverlayTask");
         if (!task) {
             env->ExceptionClear();
             auto classClass = env->FindClass("java/lang/Class");
@@ -272,7 +272,7 @@ void initializeOverlayBridge(JavaVM* vm) {
             auto buffer = env->NewDirectByteBuffer(const_cast<unsigned char*>(overlayTaskDex), sizeof(overlayTaskDex));
             auto loader = java.create(loaderClass, constructor, buffer, parent);
             auto loadClass = env->GetMethodID(loaderClass, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
-            auto name = env->NewStringUTF("bedrocktools.OverlayTask");
+            auto name = env->NewStringUTF("bettertools.OverlayTask");
             task = static_cast<jclass>(java.object(loader, loadClass, name));
             if (!task) return;
         }

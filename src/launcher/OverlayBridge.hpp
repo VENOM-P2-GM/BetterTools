@@ -2,7 +2,7 @@
 
 #include <jni.h>
 
-namespace bedrocktools::launcher {
+namespace bettertools::launcher {
 
 void initializeOverlayBridge(JavaVM* vm);
 void setFreelookOverlayVisible(bool visible);

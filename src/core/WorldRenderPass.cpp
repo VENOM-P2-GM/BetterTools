@@ -1,12 +1,12 @@
 #include "WorldRenderPass.hpp"
 
 #include "memory/Hooks.hpp"
-#include <bedrocktools/memory/Signatures.hpp>
+#include <bettertools/memory/Signatures.hpp>
 #include <array>
 #include <atomic>
 #include <mutex>
 
-namespace bedrocktools::core::worldrender {
+namespace bettertools::core::worldrender {
 namespace {
 
 using RenderFn = void (*)(void*, void*, void*);

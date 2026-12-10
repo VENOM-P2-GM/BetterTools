@@ -1,12 +1,12 @@
 #pragma once
 
-#include <bedrocktools/sdk/Offsets.hpp>
-#include <bedrocktools/sdk/Memory.hpp>
+#include <bettertools/sdk/Offsets.hpp>
+#include <bettertools/sdk/Memory.hpp>
 #include <array>
 #include <cstddef>
 #include <cstring>
 
-namespace bedrocktools::core {
+namespace bettertools::core {
 
 inline void* selectionBoxMaterial(void* playerRenderer) {
     if (!playerRenderer) return nullptr;
@@ -19,7 +19,7 @@ public:
     explicit ScopedShaderColor(void* screenContext) {
         if (!screenContext) return;
         mHolder = *reinterpret_cast<std::byte**>(static_cast<std::byte*>(screenContext) +
-            bedrocktools::sdk::offsets::ScreenContext::mColorHolder);
+            bettertools::sdk::offsets::ScreenContext::mColorHolder);
         if (!mHolder) return;
         std::memcpy(mSaved.data(), mHolder, sizeof(mSaved));
         const std::array<float, 4> white{1.0f, 1.0f, 1.0f, 1.0f};
@@ -39,7 +39,7 @@ public:
 
 private:
     void markDirty() {
-        mHolder[bedrocktools::sdk::offsets::ShaderColor::mDirty] = std::byte{1};
+        mHolder[bettertools::sdk::offsets::ShaderColor::mDirty] = std::byte{1};
     }
 
     std::byte* mHolder = nullptr;

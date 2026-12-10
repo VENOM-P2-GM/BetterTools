@@ -1,12 +1,12 @@
 #include "GameHooks.hpp"
-#include <bedrocktools/Version.hpp>
+#include <bettertools/Version.hpp>
 
 #include "core/memory/Hooks.hpp"
 #include "core/TerrainBuild.hpp"
-#include <bedrocktools/events/EventBus.hpp>
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/sdk/offsets/UI.hpp>
-#include <bedrocktools/sdk/Memory.hpp>
+#include <bettertools/events/EventBus.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/offsets/UI.hpp>
+#include <bettertools/sdk/Memory.hpp>
 #include <EGL/egl.h>
 #include <array>
 #include <atomic>
@@ -15,10 +15,10 @@
 #include <mutex>
 #include <string>
 
-namespace bedrocktools::core::gamehooks {
+namespace bettertools::core::gamehooks {
 namespace {
-using namespace bedrocktools::events;
-using bedrocktools::memory::SignatureId;
+using namespace bettertools::events;
+using bettertools::memory::SignatureId;
 
 using ItemUseResult = std::uint64_t;
 using ItemUseOnResult = std::uint32_t;
@@ -62,7 +62,7 @@ ScreenFn chatOpenOriginal = nullptr;
 ScreenFn chatCloseOriginal = nullptr;
 EglSwapBuffersFn swapBuffersOriginal = nullptr;
 std::atomic<void*> currentClientInstance = nullptr;
-std::array<bedrocktools::hooks::Handle, 26> handles{};
+std::array<bettertools::hooks::Handle, 26> handles{};
 std::size_t handleCount = 0;
 std::mutex installMutex;
 bool installed = false;
@@ -71,9 +71,9 @@ thread_local std::uint32_t gameModeActionDepth = 0;
 
 template <class Function>
 bool hookSignature(SignatureId id, void* detour, Function** original) {
-    const auto address = bedrocktools::memory::resolve(id);
+    const auto address = bettertools::memory::resolve(id);
     if (!address) return false;
-    bedrocktools::hooks::Handle handle = bedrocktools::hooks::install(reinterpret_cast<void*>(address), detour, reinterpret_cast<void**>(original));
+    bettertools::hooks::Handle handle = bettertools::hooks::install(reinterpret_cast<void*>(address), detour, reinterpret_cast<void**>(original));
     if (!handle) return false;
     if (handleCount < handles.size()) handles[handleCount++] = handle;
     return true;
@@ -111,15 +111,15 @@ bool interactionSwings(ItemUseOnResult result) {
 bool itemStackHasItem(const void* itemStack) {
     if (!itemStack) return false;
     const auto* bytes = reinterpret_cast<const std::byte*>(itemStack);
-    auto* counter = *reinterpret_cast<void* const*>(bytes + bedrocktools::sdk::offsets::ShulkerPreview::ItemStackBaseItem);
+    auto* counter = *reinterpret_cast<void* const*>(bytes + bettertools::sdk::offsets::ShulkerPreview::ItemStackBaseItem);
     if (!counter) return false;
     return *reinterpret_cast<void* const*>(counter) != nullptr;
 }
 
 AttackKind attackKindFor(void* gameMode) {
     if (!gameMode) return AttackKind::GameMode;
-    const auto code = bedrocktools::memory::resolve(SignatureId::SurvivalModeType);
-    const auto type = bedrocktools::sdk::resolveArm64Address(code);
+    const auto code = bettertools::memory::resolve(SignatureId::SurvivalModeType);
+    const auto type = bettertools::sdk::resolveArm64Address(code);
     return type && *reinterpret_cast<const std::uintptr_t*>(gameMode) == type
         ? AttackKind::SurvivalMode : AttackKind::GameMode;
 }
@@ -127,11 +127,11 @@ AttackKind attackKindFor(void* gameMode) {
 std::string versionDetour(void* self) {
     std::string version = versionOriginal ? versionOriginal(self) : std::string{};
     if (gameVersion.empty()) gameVersion = version;
-    return std::string("\xC2\xA7" "b") + std::string(bedrocktools::Name) + " v" + std::string(bedrocktools::Version) + " " + "\xC2\xA7" "fby " + "\xC2\xA7" "e" + std::string(bedrocktools::Author) + " " + "\xC2\xA7" "f- " + "\xC2\xA7" "r" + version;
+    return std::string("\xC2\xA7" "b") + std::string(bettertools::Name) + " v" + std::string(bettertools::Version) + " " + "\xC2\xA7" "fby " + "\xC2\xA7" "e" + std::string(bettertools::Author) + " " + "\xC2\xA7" "f- " + "\xC2\xA7" "r" + version;
 }
 
 void tickDetour(void* actor) {
-    auto* player = reinterpret_cast<bedrocktools::sdk::Player*>(actor);
+    auto* player = reinterpret_cast<bettertools::sdk::Player*>(actor);
     LocalPlayerPreTickEvent preEvent{player};
     bus().publish(preEvent);
     if (tickOriginal) tickOriginal(actor);
@@ -233,7 +233,7 @@ bool gameModeAttackDetour(void* gameMode, void* target, bool playPredictiveSound
     const GameModeType modeKind = kind == AttackKind::SurvivalMode ? GameModeType::SurvivalMode : GameModeType::GameMode;
     GameModeActionScope scope{modeKind, gameMode};
     scope.publish(GameModeAction::Attack);
-    AttackEvent event{kind, gameMode, reinterpret_cast<bedrocktools::sdk::Actor*>(target), reinterpret_cast<void*>(static_cast<std::uintptr_t>(playPredictiveSound)), const_cast<void*>(hitPosition)};
+    AttackEvent event{kind, gameMode, reinterpret_cast<bettertools::sdk::Actor*>(target), reinterpret_cast<void*>(static_cast<std::uintptr_t>(playPredictiveSound)), const_cast<void*>(hitPosition)};
     bus().publish(event);
     if (event.cancelled()) return false;
     return gameModeAttackOriginal ? gameModeAttackOriginal(gameMode, target, playPredictiveSound, hitPosition) : false;
@@ -242,7 +242,7 @@ bool gameModeAttackDetour(void* gameMode, void* target, bool playPredictiveSound
 void* clientUpdateDetour(void* clientInstance, bool value) {
     if (clientInstance) currentClientInstance.store(clientInstance, std::memory_order_release);
     void* result = clientUpdateOriginal ? clientUpdateOriginal(clientInstance, value) : nullptr;
-    ClientInstanceUpdateEvent event{reinterpret_cast<bedrocktools::sdk::ClientInstance*>(clientInstance)};
+    ClientInstanceUpdateEvent event{reinterpret_cast<bettertools::sdk::ClientInstance*>(clientInstance)};
     bus().publish(event);
     terrain::flushRebuild(event.clientInstance);
     return result;
@@ -291,15 +291,15 @@ EGLBoolean swapBuffersDetour(EGLDisplay display, EGLSurface surface) {
 }
 
 bool hookEgl() {
-    auto egl = bedrocktools::hooks::openLibrary("libEGL.so");
+    auto egl = bettertools::hooks::openLibrary("libEGL.so");
     if (!egl) return false;
-    const auto address = bedrocktools::hooks::symbol(egl, "eglSwapBuffers");
+    const auto address = bettertools::hooks::symbol(egl, "eglSwapBuffers");
     if (!address) {
-        bedrocktools::hooks::closeLibrary(egl);
+        bettertools::hooks::closeLibrary(egl);
         return false;
     }
-    auto handle = bedrocktools::hooks::install(reinterpret_cast<void*>(address), reinterpret_cast<void*>(swapBuffersDetour), reinterpret_cast<void**>(&swapBuffersOriginal));
-    bedrocktools::hooks::closeLibrary(egl);
+    auto handle = bettertools::hooks::install(reinterpret_cast<void*>(address), reinterpret_cast<void*>(swapBuffersDetour), reinterpret_cast<void**>(&swapBuffersOriginal));
+    bettertools::hooks::closeLibrary(egl);
     if (!handle) return false;
     if (handleCount < handles.size()) handles[handleCount++] = handle;
     return true;
@@ -339,7 +339,7 @@ bool install() {
 void uninstall() {
     std::lock_guard lock(installMutex);
     for (std::size_t i = 0; i < handleCount; ++i) {
-        if (handles[i]) bedrocktools::hooks::remove(handles[i]);
+        if (handles[i]) bettertools::hooks::remove(handles[i]);
         handles[i] = nullptr;
     }
     handleCount = 0;

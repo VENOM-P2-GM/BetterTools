@@ -6,10 +6,10 @@
 #include "core/memory/Hooks.hpp"
 #include "launcher/OverlayBridge.hpp"
 #include "modules/ModuleRegistry.hpp"
-#include <bedrocktools/events/EventBus.hpp>
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/sdk/client/ClientInstance.hpp>
-#include <bedrocktools/sdk/input/MoveInput.hpp>
+#include <bettertools/events/EventBus.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/client/ClientInstance.hpp>
+#include <bettertools/sdk/input/MoveInput.hpp>
 #include <pl/Logger.hpp>
 #include <pl/ModMenu.hpp>
 #include <array>
@@ -18,7 +18,7 @@
 
 namespace {
 
-using namespace bedrocktools;
+using namespace bettertools;
 using UpdatePlayerFn = void (*)(void*, void*, sdk::Player*);
 using TurnDeltaFn = void (*)(sdk::Player*, sdk::Vec2*);
 using PerspectiveFn = int (*)(void*);
@@ -221,7 +221,7 @@ void synchronizePlayer(sdk::Player* player) {
     }
 }
 
-constexpr const char* buttonId = "bedrocktools.Freelook.Button";
+constexpr const char* buttonId = "bettertools.Freelook.Button";
 constexpr const char* inactiveSvg = R"svg(<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
 <path fill="#000000" d="M23 0h466v23h-466ZM0 23h47v24h-47ZM465 23h47v24h-47ZM0 47h23v23h-23ZM489 47h23v23h-23ZM0 70h23v23h-23ZM489 70h23v23h-23ZM0 93h23v279h-23ZM489 93h23v279h-23ZM0 372h23v24h-23ZM489 372h23v24h-23ZM0 396h23v23h-23ZM489 396h23v23h-23ZM0 419h23v23h-23ZM489 419h23v23h-23ZM0 442h23v23h-23ZM489 442h23v23h-23ZM0 465h47v24h-47ZM465 465h47v24h-47ZM23 489h466v23h-466Z"/>
 <path fill="#686868" d="M47 23h418v24h-418ZM23 47h466v23h-466ZM23 70h70v23h-70ZM419 70h70v23h-70ZM23 93h47v279h-47ZM442 93h47v279h-47ZM23 372h70v24h-70ZM419 372h70v24h-70ZM23 396h466v23h-466ZM47 419h418v23h-418Z"/>
@@ -287,7 +287,7 @@ void FreelookModule::onInit() {
     getHeadRotation = reinterpret_cast<HeadRotationGetFn>(memory::resolve(memory::SignatureId::ActorGetHeadRotation));
     setHeadRotation = reinterpret_cast<HeadRotationSetFn>(memory::resolve(memory::SignatureId::ActorSetHeadRotation));
     if (!update || !turn || !perspective || !getHeadRotation || !setHeadRotation) {
-        pl::log::Logger::getOrCreate("BedrockTools").error(
+        pl::log::Logger::getOrCreate("BetterTools").error(
             "Freelook signatures missing: camera={}, turn={}, perspective={}, headGet={}, headSet={}",
             update, turn, perspective, getHeadRotation != nullptr, setHeadRotation != nullptr);
         return;
@@ -299,7 +299,7 @@ void FreelookModule::onInit() {
     perspectiveHook = hooks::install(reinterpret_cast<void*>(perspective), reinterpret_cast<void*>(perspectiveDetour),
         reinterpret_cast<void**>(&perspectiveOriginal));
     if (!hooksReady()) {
-        pl::log::Logger::getOrCreate("BedrockTools").error("Freelook hook installation failed");
+        pl::log::Logger::getOrCreate("BetterTools").error("Freelook hook installation failed");
         hooks::remove(perspectiveHook);
         hooks::remove(turnDeltaHook);
         hooks::remove(updatePlayerHook);
@@ -405,7 +405,7 @@ void FreelookModule::updateButton() {
         })
         .registerButton();
     if (!m_buttonRegistered) {
-        pl::log::Logger::getOrCreate("BedrockTools").error("Freelook overlay button registration failed");
+        pl::log::Logger::getOrCreate("BetterTools").error("Freelook overlay button registration failed");
     }
     launcher::setFreelookOverlayVisible(enabled && m_buttonRegistered);
 }

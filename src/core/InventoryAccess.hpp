@@ -2,9 +2,9 @@
 
 #include <string_view>
 
-namespace bedrocktools::sdk { class Player; }
+namespace bettertools::sdk { class Player; }
 
-namespace bedrocktools::core {
+namespace bettertools::core {
 
 class InventoryAccess {
 public:

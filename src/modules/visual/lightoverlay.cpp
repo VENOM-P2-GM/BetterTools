@@ -1,11 +1,11 @@
 #include "lightoverlay.hpp"
-#include <bedrocktools/memory/Signatures.hpp>
+#include <bettertools/memory/Signatures.hpp>
 #include "core/WorldRenderPass.hpp"
 #include "core/RenderState.hpp"
 #include "core/GameHooks.hpp"
-#include <bedrocktools/sdk/client/ClientInstance.hpp>
-#include <bedrocktools/sdk/Memory.hpp>
-#include <bedrocktools/sdk/Offsets.hpp>
+#include <bettertools/sdk/client/ClientInstance.hpp>
+#include <bettertools/sdk/Memory.hpp>
+#include <bettertools/sdk/Offsets.hpp>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -15,11 +15,11 @@
 #include <string>
 #include <vector>
 
-using bedrocktools::sdk::BlockPos;
-using bedrocktools::sdk::ClientInstance;
-using bedrocktools::sdk::Level;
-using bedrocktools::sdk::Player;
-using bedrocktools::sdk::Vec3;
+using bettertools::sdk::BlockPos;
+using bettertools::sdk::ClientInstance;
+using bettertools::sdk::Level;
+using bettertools::sdk::Player;
+using bettertools::sdk::Vec3;
 
 
 typedef void (*Tessellator_begin_t)(void* tessellator, void* debugCallback, int primitiveMode, int vertexCount, int noIndices);
@@ -305,7 +305,7 @@ void renderOverlay(void* levelRenderer, void* screenContext) {
     if (!screenContext || !s_getPlayer || !s_tessBegin || !s_tessColor || !s_tessVertex || !s_renderMesh
         || !s_getBrightness || !s_isSolidBlockingBlock) return;
 
-    auto* client = static_cast<ClientInstance*>(bedrocktools::core::gamehooks::clientInstance());
+    auto* client = static_cast<ClientInstance*>(bettertools::core::gamehooks::clientInstance());
     if (!client || client->levelRenderer() != levelRenderer) return;
     auto* player = s_getPlayer(client);
     auto* region = client->region();
@@ -328,14 +328,14 @@ void renderOverlay(void* levelRenderer, void* screenContext) {
     overlayScan.update(region, player->level(), playerBlock, settings);
     if (overlayScan.faces().empty()) return;
 
-    using bedrocktools::sdk::field;
-    using namespace bedrocktools::sdk::offsets;
+    using bettertools::sdk::field;
+    using namespace bettertools::sdk::offsets;
     auto* tessellator = field<void*>(screenContext, ScreenContext::mTessellator);
     if (!tessellator) return;
     const Vec3 camera = field<Vec3>(renderer, LevelRendererPlayer::mCamPos);
-    bedrocktools::core::ScopedShaderColor shaderColor(screenContext);
+    bettertools::core::ScopedShaderColor shaderColor(screenContext);
     if (!shaderColor) return;
-    auto* material = bedrocktools::core::selectionBoxMaterial(renderer);
+    auto* material = bettertools::core::selectionBoxMaterial(renderer);
     if (!material) return;
 
     s_tessBegin(tessellator, nullptr, 4, 0, 0);
@@ -391,36 +391,36 @@ LightOverlayModule::~LightOverlayModule() {
 }
 
 void LightOverlayModule::onInit() {
-    uintptr_t tb = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::TessellatorBegin);
+    uintptr_t tb = bettertools::memory::resolve(bettertools::memory::SignatureId::TessellatorBegin);
     if (tb) s_tessBegin = (Tessellator_begin_t)tb;
 
-    uintptr_t tc = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::TessellatorColor);
+    uintptr_t tc = bettertools::memory::resolve(bettertools::memory::SignatureId::TessellatorColor);
     if (tc) s_tessColor = (Tessellator_color_t)tc;
 
-    uintptr_t tv = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::TessellatorVertex);
+    uintptr_t tv = bettertools::memory::resolve(bettertools::memory::SignatureId::TessellatorVertex);
     if (tv) s_tessVertex = (Tessellator_vertex_t)tv;
 
-    uintptr_t rm = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MeshHelpersRenderMeshImmediately2);
+    uintptr_t rm = bettertools::memory::resolve(bettertools::memory::SignatureId::MeshHelpersRenderMeshImmediately2);
     if (rm) {
         s_renderMesh = (MeshHelpers_renderMeshImmediately_t)rm;
     }
 
-    uintptr_t gb = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::BlockSourceGetBlock);
+    uintptr_t gb = bettertools::memory::resolve(bettertools::memory::SignatureId::BlockSourceGetBlock);
     if (gb) s_getBlock = (BlockSource_getBlock_t)gb;
 
-    uintptr_t gbr = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::BlockSourceGetBrightness);
+    uintptr_t gbr = bettertools::memory::resolve(bettertools::memory::SignatureId::BlockSourceGetBrightness);
     if (gbr) s_getBrightness = (BlockSource_getBrightness_t)gbr;
 
-    uintptr_t isb = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::BlockSourceIsSolidBlockingBlock);
+    uintptr_t isb = bettertools::memory::resolve(bettertools::memory::SignatureId::BlockSourceIsSolidBlockingBlock);
     if (isb) s_isSolidBlockingBlock = (BlockSource_isSolidBlockingBlock_t)isb;
 
     s_getPlayer = reinterpret_cast<GetPlayerFn>(
-        bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ClientInstanceGetLocalPlayer));
+        bettertools::memory::resolve(bettertools::memory::SignatureId::ClientInstanceGetLocalPlayer));
 }
 
 void LightOverlayModule::onEnable() {
     s_resetOverlay.store(true, std::memory_order_release);
-    bedrocktools::core::worldrender::subscribe(bedrocktools::core::worldrender::Phase::Before, renderWorldOverlay);
+    bettertools::core::worldrender::subscribe(bettertools::core::worldrender::Phase::Before, renderWorldOverlay);
 }
 
 void LightOverlayModule::onDisable() {

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../Module.hpp"
-#include <bedrocktools/sdk/Types.hpp>
+#include <bettertools/sdk/Types.hpp>
 #include <string>
 
 class HitboxModule : public Module {

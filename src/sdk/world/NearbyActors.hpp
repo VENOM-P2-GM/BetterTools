@@ -1,9 +1,9 @@
 #pragma once
 
-#include <bedrocktools/sdk/Types.hpp>
+#include <bettertools/sdk/Types.hpp>
 #include <span>
 
-namespace bedrocktools::sdk {
+namespace bettertools::sdk {
 
 class Actor;
 

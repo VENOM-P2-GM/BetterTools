@@ -1,14 +1,14 @@
 #include "compass.hpp"
 #include "modules/ModuleRegistry.hpp"
-#include <bedrocktools/events/EventBus.hpp>
-#include <bedrocktools/sdk/world/Actor.hpp>
+#include <bettertools/events/EventBus.hpp>
+#include <bettertools/sdk/world/Actor.hpp>
 
 #include <cmath>
 #include <cstdio>
 
 static CompassModule* g_compassMod = nullptr;
 
-static void s_compassCallback(bedrocktools::sdk::Player* player) {
+static void s_compassCallback(bettertools::sdk::Player* player) {
     if (!g_compassMod || !g_compassMod->enabled || !player) return;
     const auto rotation = player->rotation();
     if (!std::isfinite(rotation.x) || !std::isfinite(rotation.y)) return;
@@ -26,7 +26,7 @@ CompassModule::~CompassModule() {
 }
 
 void CompassModule::onInit() {
-    bedrocktools::events::bus().subscribe<bedrocktools::events::LocalPlayerTickEvent>([](auto& event) { s_compassCallback(event.player); });
+    bettertools::events::bus().subscribe<bettertools::events::LocalPlayerTickEvent>([](auto& event) { s_compassCallback(event.player); });
 }
 
 void CompassModule::onEnable() {}

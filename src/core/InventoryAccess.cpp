@@ -1,14 +1,14 @@
 #include "InventoryAccess.hpp"
 
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/sdk/offsets/Inventory.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/offsets/Inventory.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <string>
 
-namespace bedrocktools::core {
+namespace bettertools::core {
 namespace {
-using namespace bedrocktools::sdk::offsets::Inventory;
+using namespace bettertools::sdk::offsets::Inventory;
 
 template<class T>
 T read(const void* object, std::size_t offset) {

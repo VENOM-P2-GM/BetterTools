@@ -7,7 +7,7 @@
 #include <string>
 #include <utility>
 
-namespace bedrocktools::core {
+namespace bettertools::core {
 
 class DelayedAction {
 public:

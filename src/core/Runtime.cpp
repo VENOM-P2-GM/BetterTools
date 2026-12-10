@@ -6,8 +6,8 @@
 #include "modules/ModuleRegistry.hpp"
 #include "modules/misc/nodisconnect.hpp"
 #include "core/memory/Hooks.hpp"
-#include <bedrocktools/events/EventBus.hpp>
-#include <bedrocktools/memory/Signatures.hpp>
+#include <bettertools/events/EventBus.hpp>
+#include <bettertools/memory/Signatures.hpp>
 #include <pl/Input.hpp>
 #include <atomic>
 #include <cstring>
@@ -16,7 +16,7 @@
 #include <mutex>
 #include <unistd.h>
 
-namespace bedrocktools::core {
+namespace bettertools::core {
 namespace {
 std::atomic_bool enabled = false;
 std::atomic_bool resolved = false;
@@ -25,7 +25,7 @@ std::mutex resolveMutex;
 std::mutex installMutex;
 thread_local bool resolvingFromDlopen = false;
 void* (*dlopenOriginal)(const char*, int) = nullptr;
-bedrocktools::hooks::Handle dlopenHook = nullptr;
+bettertools::hooks::Handle dlopenHook = nullptr;
 bool eventsWired = false;
 int containerDepth = 0;
 int chatDepth = 0;
@@ -77,7 +77,7 @@ bool Runtime::resolveSignatures() {
     std::lock_guard lock(resolveMutex);
     if (resolved.load(std::memory_order_acquire)) return true;
     ResolveGuard guard;
-    const bool ok = bedrocktools::memory::resolveAll("libminecraftpe.so");
+    const bool ok = bettertools::memory::resolveAll("libminecraftpe.so");
     resolved.store(ok, std::memory_order_release);
     return ok;
 }
@@ -85,7 +85,7 @@ bool Runtime::resolveSignatures() {
 void Runtime::wireEvents() {
     if (eventsWired) return;
     eventsWired = true;
-    using namespace bedrocktools::events;
+    using namespace bettertools::events;
     bus().subscribe<FrameEvent>([](auto&) {
         ModuleRegistry::get().onFrame();
         launcher::pollOverlayBridge();
@@ -114,7 +114,7 @@ bool Runtime::install() {
     registerAllModules();
     wireEvents();
     ModuleRegistry::get().initialize();
-    bedrocktools::config::ConfigManager::get().load();
+    bettertools::config::ConfigManager::get().load();
     registerModulesWithLauncher();
     installed.store(true, std::memory_order_release);
     return true;
@@ -129,7 +129,7 @@ bool Runtime::load(pl::mod::ModContext& context) {
     mModId = context.id();
     launcher::initializeOverlayBridge(context.javaVm());
     mResourceDirectory = context.resourceDir();
-    bedrocktools::config::ConfigManager::get().setConfigPath((context.configDir() / "config.json").string());
+    bettertools::config::ConfigManager::get().setConfigPath((context.configDir() / "config.json").string());
     if (!launcherContext()) return true;
     void* minecraft = dlopen("libminecraftpe.so", RTLD_NOW | RTLD_NOLOAD);
     if (minecraft) {
@@ -137,11 +137,11 @@ bool Runtime::load(pl::mod::ModContext& context) {
         dlclose(minecraft);
         return true;
     }
-    bedrocktools::hooks::LibraryHandle libdl = bedrocktools::hooks::openLibrary("libdl.so");
+    bettertools::hooks::LibraryHandle libdl = bettertools::hooks::openLibrary("libdl.so");
     if (!libdl) return true;
-    void* symbol = reinterpret_cast<void*>(bedrocktools::hooks::symbol(libdl, "dlopen"));
-    if (symbol) dlopenHook = bedrocktools::hooks::install(symbol, reinterpret_cast<void*>(dlopenDetour), reinterpret_cast<void**>(&dlopenOriginal));
-    bedrocktools::hooks::closeLibrary(libdl);
+    void* symbol = reinterpret_cast<void*>(bettertools::hooks::symbol(libdl, "dlopen"));
+    if (symbol) dlopenHook = bettertools::hooks::install(symbol, reinterpret_cast<void*>(dlopenDetour), reinterpret_cast<void**>(&dlopenOriginal));
+    bettertools::hooks::closeLibrary(libdl);
     return true;
 }
 
@@ -162,14 +162,14 @@ bool Runtime::enable(pl::mod::ModContext&) {
 bool Runtime::disable(pl::mod::ModContext&) {
     NoDisconnectModule::setRuntimeActive(false);
     enabled.store(false, std::memory_order_release);
-    bedrocktools::config::ConfigManager::get().flush();
+    bettertools::config::ConfigManager::get().flush();
     return true;
 }
 
 bool Runtime::unload(pl::mod::ModContext&) {
     NoDisconnectModule::setRuntimeActive(false);
     enabled.store(false, std::memory_order_release);
-    bedrocktools::config::ConfigManager::get().flush();
+    bettertools::config::ConfigManager::get().flush();
     return true;
 }
 

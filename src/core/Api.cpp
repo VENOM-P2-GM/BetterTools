@@ -1,30 +1,30 @@
-#include <bedrocktools/Api.hpp>
-#include <bedrocktools/events/EventBus.hpp>
-#include <bedrocktools/memory/Signatures.hpp>
+#include <bettertools/Api.hpp>
+#include <bettertools/events/EventBus.hpp>
+#include <bettertools/memory/Signatures.hpp>
 #include "GameHooks.hpp"
 
 namespace {
 std::uintptr_t resolveSignature(std::uint16_t id) {
-    if (id >= static_cast<std::uint16_t>(bedrocktools::memory::SignatureId::Count)) return 0;
-    return bedrocktools::memory::resolve(static_cast<bedrocktools::memory::SignatureId>(id));
+    if (id >= static_cast<std::uint16_t>(bettertools::memory::SignatureId::Count)) return 0;
+    return bettertools::memory::resolve(static_cast<bettertools::memory::SignatureId>(id));
 }
 
-bedrocktools::sdk::ClientInstance* clientInstance() {
-    return reinterpret_cast<bedrocktools::sdk::ClientInstance*>(bedrocktools::core::gamehooks::clientInstance());
+bettertools::sdk::ClientInstance* clientInstance() {
+    return reinterpret_cast<bettertools::sdk::ClientInstance*>(bettertools::core::gamehooks::clientInstance());
 }
 
-std::uint64_t subscribe(bedrocktools::events::EventType type, bedrocktools::events::EventPriority priority, bedrocktools::api::EventCallback callback, void* userData) {
+std::uint64_t subscribe(bettertools::events::EventType type, bettertools::events::EventPriority priority, bettertools::api::EventCallback callback, void* userData) {
     if (!callback) return 0;
-    return bedrocktools::events::bus().subscribeRaw(type, [type, callback, userData](void* payload) { callback(type, payload, userData); }, priority);
+    return bettertools::events::bus().subscribeRaw(type, [type, callback, userData](void* payload) { callback(type, payload, userData); }, priority);
 }
 
 void unsubscribe(std::uint64_t subscription) {
-    bedrocktools::events::bus().unsubscribe(subscription);
+    bettertools::events::bus().unsubscribe(subscription);
 }
 
-const bedrocktools::api::ApiV1 api{
-    bedrocktools::api::AbiVersion,
-    sizeof(bedrocktools::api::ApiV1),
+const bettertools::api::ApiV1 api{
+    bettertools::api::AbiVersion,
+    sizeof(bettertools::api::ApiV1),
     resolveSignature,
     clientInstance,
     subscribe,
@@ -32,6 +32,6 @@ const bedrocktools::api::ApiV1 api{
 };
 }
 
-extern "C" BEDROCKTOOLS_API const bedrocktools::api::ApiV1* BedrockTools_GetApi(std::uint32_t version) {
-    return version == bedrocktools::api::AbiVersion ? &api : nullptr;
+extern "C" BETTERTOOLS_API const bettertools::api::ApiV1* BetterTools_GetApi(std::uint32_t version) {
+    return version == bettertools::api::AbiVersion ? &api : nullptr;
 }

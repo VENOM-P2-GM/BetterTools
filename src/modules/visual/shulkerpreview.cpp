@@ -1,16 +1,16 @@
-#include <bedrocktools/sdk/render/HashedString.hpp>
+#include <bettertools/sdk/render/HashedString.hpp>
 
 #include "core/ItemAccess.hpp"
 #include "shulkerpreview.hpp"
 #include "core/PreviewSelection.hpp"
 #include "core/UiRenderPass.hpp"
 #include "core/RenderState.hpp"
-#include <bedrocktools/sdk/offsets/Inventory.hpp>
+#include <bettertools/sdk/offsets/Inventory.hpp>
 #include <new>
 #include "core/memory/Hooks.hpp"
-#include <bedrocktools/sdk/Memory.hpp>
-#include <bedrocktools/sdk/Offsets.hpp>
-#include <bedrocktools/memory/Signatures.hpp>
+#include <bettertools/sdk/Memory.hpp>
+#include <bettertools/sdk/Offsets.hpp>
+#include <bettertools/memory/Signatures.hpp>
 
 #include <algorithm>
 #include <array>
@@ -139,7 +139,7 @@ public:
 };
 }
 
-using bedrocktools::sdk::HashedString;
+using bettertools::sdk::HashedString;
 
 enum class TextAlignment : std::uint8_t {
     Left,
@@ -148,20 +148,20 @@ enum class TextAlignment : std::uint8_t {
 };
 
 struct NativeItemStack {
-    alignas(8) std::byte data[bedrocktools::sdk::offsets::Inventory::ItemStackSize];
+    alignas(8) std::byte data[bettertools::sdk::offsets::Inventory::ItemStackSize];
 
     ~NativeItemStack() {
-        const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ItemStackDtor);
+        const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::ItemStackDtor);
         if (address) reinterpret_cast<void (*)(void*)>(address)(this);
     }
 };
 
 using ItemStackFromTagFn = NativeItemStack (*)(const void*);
 ItemStackFromTagFn itemStackFromTag = nullptr;
-static_assert(sizeof(NativeItemStack) == bedrocktools::sdk::offsets::Inventory::ItemStackSize);
+static_assert(sizeof(NativeItemStack) == bettertools::sdk::offsets::Inventory::ItemStackSize);
 
 struct ItemStackStorage {
-    alignas(16) std::byte data[bedrocktools::sdk::offsets::ShulkerPreview::ItemStackStorageSize];
+    alignas(16) std::byte data[bettertools::sdk::offsets::ShulkerPreview::ItemStackStorageSize];
 };
 
 struct ShulkerSlotCache {
@@ -215,14 +215,14 @@ ItemStackBase* asStack(ItemStackStorage& storage) {
 
 void* getStackUserData(ItemStackBase* stack) {
     if (!stack) return nullptr;
-    return *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(stack) + bedrocktools::sdk::offsets::ShulkerPreview::ItemStackBaseUserData);
+    return *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(stack) + bettertools::sdk::offsets::ShulkerPreview::ItemStackBaseUserData);
 }
 
 Item* getStackItem(ItemStackBase* stack) {
     if (!stack) return nullptr;
-    void* counter = *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(stack) + bedrocktools::sdk::offsets::ShulkerPreview::ItemStackBaseItem);
+    void* counter = *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(stack) + bettertools::sdk::offsets::ShulkerPreview::ItemStackBaseItem);
     if (!counter) return nullptr;
-    return *reinterpret_cast<Item**>(reinterpret_cast<std::byte*>(counter) + bedrocktools::sdk::offsets::ShulkerPreview::SharedCounterPointer);
+    return *reinterpret_cast<Item**>(reinterpret_cast<std::byte*>(counter) + bettertools::sdk::offsets::ShulkerPreview::SharedCounterPointer);
 }
 
 
@@ -230,18 +230,18 @@ void* treeFindNode(void* compound, const char* key, std::size_t length) {
     if (!compound || !nbtTreeFind) return nullptr;
     NbtTreeKey searchKey{key, length};
     auto* base = reinterpret_cast<std::byte*>(compound);
-    void* treeRoot = base + bedrocktools::sdk::offsets::ShulkerPreview::CompoundTagTreeRoot;
-    void* treeEnd = base + bedrocktools::sdk::offsets::ShulkerPreview::CompoundTagTreeEnd;
+    void* treeRoot = base + bettertools::sdk::offsets::ShulkerPreview::CompoundTagTreeRoot;
+    void* treeEnd = base + bettertools::sdk::offsets::ShulkerPreview::CompoundTagTreeEnd;
     void* node = nbtTreeFind(treeRoot, &searchKey);
     return node == treeEnd ? nullptr : node;
 }
 
 std::uint32_t nodeType(void* node) {
-    return *reinterpret_cast<std::uint32_t*>(reinterpret_cast<std::byte*>(node) + bedrocktools::sdk::offsets::ShulkerPreview::NbtNodeType);
+    return *reinterpret_cast<std::uint32_t*>(reinterpret_cast<std::byte*>(node) + bettertools::sdk::offsets::ShulkerPreview::NbtNodeType);
 }
 
 void* nodePayload(void* node) {
-    return reinterpret_cast<std::byte*>(node) + bedrocktools::sdk::offsets::ShulkerPreview::NbtNodePayload;
+    return reinterpret_cast<std::byte*>(node) + bettertools::sdk::offsets::ShulkerPreview::NbtNodePayload;
 }
 
 template <std::size_t N>
@@ -288,7 +288,7 @@ template <std::size_t N>
 bool readIntTag(void* compound, const char (&key)[N], int& output) {
     void* node = treeFindNode(compound, key, N - 1);
     if (!node) return false;
-    auto* value = reinterpret_cast<std::byte*>(node) + bedrocktools::sdk::offsets::ShulkerPreview::NbtNodeNumericValue;
+    auto* value = reinterpret_cast<std::byte*>(node) + bettertools::sdk::offsets::ShulkerPreview::NbtNodeNumericValue;
     switch (nodeType(node)) {
         case 1:
             output = *reinterpret_cast<std::uint8_t*>(value);
@@ -359,48 +359,48 @@ mce::Color applyTint(const mce::Color& base) {
 }
 
 float uiGetLineLength(void* context, Font& font, const std::string& text, float size, bool unknown) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextGetLineLength);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextGetLineLength);
     if (!context || !address) return 0.0f;
     using Fn = float (*)(void*, Font&, const std::string&, float, bool);
     return reinterpret_cast<Fn>(address)(context, font, text, size, unknown);
 }
 
 void uiDrawText(void* context, Font& font, const RectangleArea& rectangle, const std::string& text, const mce::Color& color, TextAlignment alignment, float alpha, const TextMeasureData& measure, const CaretMeasureData& caret) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextDrawText);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextDrawText);
     if (!context || !address) return;
     reinterpret_cast<DrawTextFn>(address)(context, font, rectangle, text, color, alignment, alpha, measure, caret);
 }
 
 void uiFlushText(void* context, float value, std::optional<float> optionalValue) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextFlushText);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextFlushText);
     if (!context || !address) return;
     using Fn = void (*)(void*, float, std::optional<float>);
     reinterpret_cast<Fn>(address)(context, value, optionalValue);
 }
 
 void uiDrawImage(void* context, const mce::ClientTexture& texture, const UiVec2& position, const UiVec2& size, const UiVec2& uv, const UiVec2& uvSize, bool tiled) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextDrawImage);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextDrawImage);
     if (!context || !address) return;
     using Fn = void (*)(void*, const mce::ClientTexture&, const UiVec2&, const UiVec2&, const UiVec2&, const UiVec2&, bool);
     reinterpret_cast<Fn>(address)(context, texture, position, size, uv, uvSize, tiled);
 }
 
 void uiFlushImages(void* context, const mce::Color& color, float alpha, const HashedString& material) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextFlushImages);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextFlushImages);
     if (!context || !address) return;
     using Fn = void (*)(void*, const mce::Color&, float, const HashedString&);
     reinterpret_cast<Fn>(address)(context, color, alpha, material);
 }
 
 void uiFillRectangle(void* context, const RectangleArea& rectangle, const mce::Color& color, float alpha) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextFillRectangle);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextFillRectangle);
     if (!context || !address) return;
     using Fn = void (*)(void*, const RectangleArea&, const mce::Color&, float);
     reinterpret_cast<Fn>(address)(context, rectangle, color, alpha);
 }
 
 mce::TexturePtr uiGetTexture(void* context, const ResourceLocation& location, bool forceReload) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextGetTexture);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextGetTexture);
     if (!context || !address) return {};
     using Fn = mce::TexturePtr (*)(void*, const ResourceLocation&, bool);
     return reinterpret_cast<Fn>(address)(context, location, forceReload);
@@ -494,26 +494,26 @@ bool hasEnchantedItem(int cacheIndex) {
 }
 
 void* getMinecraftGame(void* client) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ClientInstanceGetMinecraftGame);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::ClientInstanceGetMinecraftGame);
     return client && address ? reinterpret_cast<void* (*)(void*)>(address)(client) : nullptr;
 }
 
 void* getClientLocalPlayer(void* client) {
     if (!client) return nullptr;
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ClientInstanceGetLocalPlayer);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::ClientInstanceGetLocalPlayer);
     if (!client || !address) return nullptr;
     return reinterpret_cast<void* (*)(void*)>(address)(client);
 }
 
 
 void destroyBaseActorRenderContext(void* context) {
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::BaseActorRenderContextDtor);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::BaseActorRenderContextDtor);
     if (context && address) reinterpret_cast<void (*)(void*)>(address)(context);
 }
 
 void drawDurabilityBar(void* context, ItemStackBase* stack, float x, float y) {
     if (!itemStackBaseGetDamageValue) return;
-    short maxDamage = bedrocktools::core::itemStackMaxDamage(stack);
+    short maxDamage = bettertools::core::itemStackMaxDamage(stack);
     if (maxDamage <= 0) return;
     short damage = itemStackBaseGetDamageValue(stack);
     if (damage <= 0) return;
@@ -536,14 +536,14 @@ void drawBundleFullnessBar(void* context, float x, float y, int weight) {
 
 void drawIcons(void* context, int cacheIndex, float originX, float originY) {
     if (!baseActorRenderContextCtor || !itemRendererRenderGuiItemNew) return;
-    void* client = *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(context) + bedrocktools::sdk::offsets::ShulkerPreview::MinecraftUIRenderContextClient);
-    void* screenContext = *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(context) + bedrocktools::sdk::offsets::ShulkerPreview::MinecraftUIRenderContextScreenContext);
+    void* client = *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(context) + bettertools::sdk::offsets::ShulkerPreview::MinecraftUIRenderContextClient);
+    void* screenContext = *reinterpret_cast<void**>(reinterpret_cast<std::byte*>(context) + bettertools::sdk::offsets::ShulkerPreview::MinecraftUIRenderContextScreenContext);
     if (!client || !screenContext) return;
     void* game = getMinecraftGame(client);
     if (!game) return;
-    alignas(16) std::byte baseActorRenderContext[bedrocktools::sdk::offsets::ShulkerPreview::BaseActorRenderContextStorageSize]{};
+    alignas(16) std::byte baseActorRenderContext[bettertools::sdk::offsets::ShulkerPreview::BaseActorRenderContextStorageSize]{};
     baseActorRenderContextCtor(baseActorRenderContext, screenContext, client, game);
-    void* itemRenderer = *reinterpret_cast<void**>(baseActorRenderContext + bedrocktools::sdk::offsets::ShulkerPreview::BaseActorRenderContextItemRenderer);
+    void* itemRenderer = *reinterpret_cast<void**>(baseActorRenderContext + bettertools::sdk::offsets::ShulkerPreview::BaseActorRenderContextItemRenderer);
     if (!itemRenderer) {
         destroyBaseActorRenderContext(baseActorRenderContext);
         return;
@@ -554,7 +554,7 @@ void drawIcons(void* context, int cacheIndex, float originX, float originY) {
     forEachSlot(originX, originY, [&](int slot, float x, float y) {
         ItemStackBase* stack = getCachedStack(shulkerCache[cacheIndex][slot]);
         if (!stack) return;
-        unsigned int aux = localPlayer ? bedrocktools::core::itemAnimationFrame(getStackItem(stack), localPlayer, stack) : 0;
+        unsigned int aux = localPlayer ? bettertools::core::itemAnimationFrame(getStackItem(stack), localPlayer, stack) : 0;
         itemRendererRenderGuiItemNew(itemRenderer, baseActorRenderContext, stack, aux, 0, 0, x + ItemInset, y + ItemInset, 1.0f, 1.0f, 1.0f);
     });
     if (hasEnchantedItem(cacheIndex)) {
@@ -563,7 +563,7 @@ void drawIcons(void* context, int cacheIndex, float originX, float originY) {
             if (!cache.enchanted) return;
             ItemStackBase* stack = getCachedStack(cache);
             if (!stack) return;
-            unsigned int aux = localPlayer ? bedrocktools::core::itemAnimationFrame(getStackItem(stack), localPlayer, stack) : 0;
+            unsigned int aux = localPlayer ? bettertools::core::itemAnimationFrame(getStackItem(stack), localPlayer, stack) : 0;
             itemRendererRenderGuiItemNew(itemRenderer, baseActorRenderContext, stack, aux, 1, 1, x + ItemInset, y + ItemInset, 1.0f, 1.0f, 1.0f);
         });
     }
@@ -618,10 +618,10 @@ void renderPreview(void* context, float x, float y, int cacheIndex, char colorCo
     uiFlushText(context, 0.0f, std::nullopt);
 }
 
-bool hookSignature(bedrocktools::memory::SignatureId id, void** original, void* replacement) {
-    const auto target = bedrocktools::memory::resolve(id);
+bool hookSignature(bettertools::memory::SignatureId id, void** original, void* replacement) {
+    const auto target = bettertools::memory::resolve(id);
     if (!target) return false;
-    return bedrocktools::hooks::install(reinterpret_cast<void*>(target), replacement, original) != nullptr;
+    return bettertools::hooks::install(reinterpret_cast<void*>(target), replacement, original) != nullptr;
 }
 
 void clearCache(int cacheIndex);
@@ -682,7 +682,7 @@ bool loadSelectedShulker(ItemStackBase* stack) {
                 new (cache.stack.data) NativeItemStack(itemStackFromTag(tag));
                 cache.constructed = true;
                 cache.count = *reinterpret_cast<std::uint8_t*>(cache.stack.data +
-                    bedrocktools::sdk::offsets::Inventory::ItemStackCount);
+                    bettertools::sdk::offsets::Inventory::ItemStackCount);
                 void* loadedUserData = getStackUserData(asStack(cache.stack));
                 cache.enchanted = hasEnchantmentData(tag) || hasEnchantmentData(loadedUserData);
                 cache.bundleWeight = readBundleWeight(tag);
@@ -702,14 +702,14 @@ void renderHoverBoxHook(void* self, void* context, void* client, void* area, flo
     if (!moduleInstance || !moduleInstance->enabled || !moduleInstance->m_followSelectedShulker ||
         !selectedInContainer || selectedAnchorValid || !hasShulkerData || !self) return;
     auto* base = reinterpret_cast<std::byte*>(self);
-    selectedAnchorX = *reinterpret_cast<float*>(base + bedrocktools::sdk::offsets::ShulkerPreview::HoverRendererCursorX);
-    selectedAnchorY = *reinterpret_cast<float*>(base + bedrocktools::sdk::offsets::ShulkerPreview::HoverRendererCursorY);
+    selectedAnchorX = *reinterpret_cast<float*>(base + bettertools::sdk::offsets::ShulkerPreview::HoverRendererCursorX);
+    selectedAnchorY = *reinterpret_cast<float*>(base + bettertools::sdk::offsets::ShulkerPreview::HoverRendererCursorY);
     selectedAnchorValid = true;
 }
 
 void renderPass(void* context, void* font) {
     if (!moduleInstance || !moduleInstance->enabled || !context) return;
-    const auto selection = bedrocktools::core::preview::current(context);
+    const auto selection = bettertools::core::preview::current(context);
     auto* stack = static_cast<ItemStackBase*>(selection.stack);
     char colorCode = '0';
     if (!selection.level || !stack || !getShulkerColorCode(stack, colorCode)) {
@@ -737,7 +737,7 @@ void renderPass(void* context, void* font) {
         previewX = selectedAnchorX - PanelWidth * 0.5f;
         previewY = selectedAnchorY + SelectedAnchorYOffset;
     }
-    const auto address = bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::MinecraftUIRenderContextGetFullClippingRectangle);
+    const auto address = bettertools::memory::resolve(bettertools::memory::SignatureId::MinecraftUIRenderContextGetFullClippingRectangle);
     if (context && address) {
         auto clip = reinterpret_cast<RectangleArea (*)(void*)>(address)(context);
         if (clip.x1 > clip.x0 && clip.y1 > clip.y0) {
@@ -746,8 +746,8 @@ void renderPass(void* context, void* font) {
         }
     }
     void* screen = *reinterpret_cast<void**>(static_cast<std::byte*>(context) +
-        bedrocktools::sdk::offsets::ShulkerPreview::MinecraftUIRenderContextScreenContext);
-    bedrocktools::core::ScopedShaderColor shaderColor(screen);
+        bettertools::sdk::offsets::ShulkerPreview::MinecraftUIRenderContextScreenContext);
+    bettertools::core::ScopedShaderColor shaderColor(screen);
     if (shaderColor) renderPreview(context, previewX, previewY, activeCacheIndex, activeColorCode);
     activeFont = nullptr;
 }
@@ -766,15 +766,15 @@ ShulkerPreviewModule::~ShulkerPreviewModule() {
 
 void ShulkerPreviewModule::onInit() {
     if (m_hooksInstalled) return;
-    bedrocktools::core::preview::initialize();
-    nbtTreeFind = reinterpret_cast<NbtTreeFindFn>(bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::NbtTreeFind));
-    itemStackFromTag = reinterpret_cast<ItemStackFromTagFn>(bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ItemStackFromTag));
-    itemStackBaseGetDamageValue = reinterpret_cast<ItemStackBaseGetDamageValueFn>(bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ItemStackBaseGetDamageValue));
-    itemStackBaseGetRawNameId = reinterpret_cast<ItemStackBaseGetRawNameIdFn>(bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ItemStackBaseGetRawNameId));
-    baseActorRenderContextCtor = reinterpret_cast<BaseActorRenderContextCtorFn>(bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::BaseActorRenderContextCtor));
-    itemRendererRenderGuiItemNew = reinterpret_cast<ItemRendererRenderGuiItemNewFn>(bedrocktools::memory::resolve(bedrocktools::memory::SignatureId::ItemRendererRenderGuiItemNew));
-    m_hooksInstalled = bedrocktools::core::uirender::subscribe(renderPass);
-    hookSignature(bedrocktools::memory::SignatureId::HoverTextRendererRenderHoverBox, reinterpret_cast<void**>(&renderHoverBoxOriginal), reinterpret_cast<void*>(renderHoverBoxHook));
+    bettertools::core::preview::initialize();
+    nbtTreeFind = reinterpret_cast<NbtTreeFindFn>(bettertools::memory::resolve(bettertools::memory::SignatureId::NbtTreeFind));
+    itemStackFromTag = reinterpret_cast<ItemStackFromTagFn>(bettertools::memory::resolve(bettertools::memory::SignatureId::ItemStackFromTag));
+    itemStackBaseGetDamageValue = reinterpret_cast<ItemStackBaseGetDamageValueFn>(bettertools::memory::resolve(bettertools::memory::SignatureId::ItemStackBaseGetDamageValue));
+    itemStackBaseGetRawNameId = reinterpret_cast<ItemStackBaseGetRawNameIdFn>(bettertools::memory::resolve(bettertools::memory::SignatureId::ItemStackBaseGetRawNameId));
+    baseActorRenderContextCtor = reinterpret_cast<BaseActorRenderContextCtorFn>(bettertools::memory::resolve(bettertools::memory::SignatureId::BaseActorRenderContextCtor));
+    itemRendererRenderGuiItemNew = reinterpret_cast<ItemRendererRenderGuiItemNewFn>(bettertools::memory::resolve(bettertools::memory::SignatureId::ItemRendererRenderGuiItemNew));
+    m_hooksInstalled = bettertools::core::uirender::subscribe(renderPass);
+    hookSignature(bettertools::memory::SignatureId::HoverTextRendererRenderHoverBox, reinterpret_cast<void**>(&renderHoverBoxOriginal), reinterpret_cast<void*>(renderHoverBoxHook));
 }
 
 void ShulkerPreviewModule::onDisable() {

@@ -1,8 +1,8 @@
 #include "chattimestamps.hpp"
 
 #include "core/memory/Hooks.hpp"
-#include <bedrocktools/memory/Signatures.hpp>
-#include <bedrocktools/sdk/offsets/UI.hpp>
+#include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/offsets/UI.hpp>
 
 #include <cstdint>
 #include <cstdio>
@@ -62,22 +62,22 @@ void addMessageHook(void* guiData, void* guiMessage, std::int32_t profanityFilte
     if (g_chatTimestamps && g_chatTimestamps->enabled && guiMessage) {
         auto* base = static_cast<std::uint8_t*>(guiMessage);
         const auto type = *reinterpret_cast<const std::int32_t*>(
-            base + bedrocktools::sdk::offsets::GuiMessage::Type
+            base + bettertools::sdk::offsets::GuiMessage::Type
         );
 
         if (isDisplayMessageType(type)) {
             const std::string prefix = makeTimestampPrefix();
             auto& fullString = *reinterpret_cast<std::string*>(
-                base + bedrocktools::sdk::offsets::GuiMessage::FullString
+                base + bettertools::sdk::offsets::GuiMessage::FullString
             );
             prependTimestamp(fullString, prefix);
 
             const bool hasFilteredFullString = *reinterpret_cast<const std::uint8_t*>(
-                base + bedrocktools::sdk::offsets::GuiMessage::FilteredFullStringPresent
+                base + bettertools::sdk::offsets::GuiMessage::FilteredFullStringPresent
             ) != 0;
             if (hasFilteredFullString) {
                 auto& filteredFullString = *reinterpret_cast<std::string*>(
-                    base + bedrocktools::sdk::offsets::GuiMessage::FilteredFullString
+                    base + bettertools::sdk::offsets::GuiMessage::FilteredFullString
                 );
                 prependTimestamp(filteredFullString, prefix);
             }
@@ -140,22 +140,22 @@ ChatTimestampsModule::~ChatTimestampsModule() {
 }
 
 void ChatTimestampsModule::onInit() {
-    const auto addMessage = bedrocktools::memory::resolve(
-        bedrocktools::memory::SignatureId::GuiDataAddMessage
+    const auto addMessage = bettertools::memory::resolve(
+        bettertools::memory::SignatureId::GuiDataAddMessage
     );
     if (addMessage && !g_addMessageOriginal) {
-        bedrocktools::hooks::install(
+        bettertools::hooks::install(
             reinterpret_cast<void*>(addMessage),
             reinterpret_cast<void*>(addMessageHook),
             reinterpret_cast<void**>(&g_addMessageOriginal)
         );
     }
 
-    const auto devConsole = bedrocktools::memory::resolve(
-        bedrocktools::memory::SignatureId::GuiDataDisplayDevConsoleMessage
+    const auto devConsole = bettertools::memory::resolve(
+        bettertools::memory::SignatureId::GuiDataDisplayDevConsoleMessage
     );
     if (devConsole && !g_displayDevConsoleMessageOriginal) {
-        bedrocktools::hooks::install(
+        bettertools::hooks::install(
             reinterpret_cast<void*>(devConsole),
             reinterpret_cast<void*>(displayDevConsoleMessageHook),
             reinterpret_cast<void**>(&g_displayDevConsoleMessageOriginal)

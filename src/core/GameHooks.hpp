@@ -1,6 +1,6 @@
 #pragma once
 
-namespace bedrocktools::core::gamehooks {
+namespace bettertools::core::gamehooks {
 
 bool install();
 void uninstall();

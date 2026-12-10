@@ -2,7 +2,7 @@
 
 #include <string>
 
-namespace bedrocktools::feature::coloredlights {
+namespace bettertools::feature::coloredlights {
 
 struct Settings {
     float colorIntensity = 0.85f;

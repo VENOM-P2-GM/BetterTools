@@ -1,4 +1,4 @@
-#include <bedrocktools/memory/Signatures.hpp>
+#include <bettertools/memory/Signatures.hpp>
 
 #include <algorithm>
 #include <array>
@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-namespace bedrocktools::memory {
+namespace bettertools::memory {
 namespace {
 std::array<std::uintptr_t, SignatureCount> addresses{};
 constexpr std::array<SignatureDefinition, SignatureCount> definitions{{
