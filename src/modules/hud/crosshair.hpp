@@ -112,8 +112,7 @@ public:
     bool indicatorActive() const { return enabled && m_indicator; }
     uint32_t indicatorColor() const { return m_indicatorColor; }
     // True while the game camera is in third person. Tracked from
-    // Options::getPlayerViewPerspective(), same as the View Model and
-    // Hitbox modules.
+    // Options::getPlayerViewPerspective().
     bool isThirdPerson() const;
 
 private:
