@@ -64,47 +64,47 @@ private:
     std::array<SlotRuntime, 6> m_runtime;
 
     bool m_helmet = true;
-    bool m_helmetDurability = false;
+    bool m_helmetDurability = true;
     float hudHelmetPosX = 24.0f;
     float hudHelmetPosY = 80.0f;
-    float m_helmetSize = 40.0f;
+    float m_helmetSize = 32.0f;
 
     bool m_chestplate = true;
-    bool m_chestplateDurability = false;
-    float hudChestplatePosX = 94.0f;
-    float hudChestplatePosY = 80.0f;
-    float m_chestplateSize = 40.0f;
+    bool m_chestplateDurability = true;
+    float hudChestplatePosX = 24.0f;
+    float hudChestplatePosY = 116.0f;
+    float m_chestplateSize = 32.0f;
 
     bool m_leggings = true;
-    bool m_leggingsDurability = false;
+    bool m_leggingsDurability = true;
     float hudLeggingsPosX = 24.0f;
-    float hudLeggingsPosY = 142.0f;
-    float m_leggingsSize = 40.0f;
+    float hudLeggingsPosY = 152.0f;
+    float m_leggingsSize = 32.0f;
 
     bool m_boots = true;
-    bool m_bootsDurability = false;
-    float hudBootsPosX = 94.0f;
-    float hudBootsPosY = 142.0f;
-    float m_bootsSize = 40.0f;
+    bool m_bootsDurability = true;
+    float hudBootsPosX = 24.0f;
+    float hudBootsPosY = 188.0f;
+    float m_bootsSize = 32.0f;
 
     bool m_offhand = true;
     bool m_offhandDurability = false;
     float hudOffhandPosX = 24.0f;
-    float hudOffhandPosY = 204.0f;
-    float m_offhandSize = 40.0f;
+    float hudOffhandPosY = 224.0f;
+    float m_offhandSize = 32.0f;
 
-    bool m_mainhand = true;
+    bool m_mainhand = false;
     bool m_mainhandDurability = false;
-    float hudMainhandPosX = 94.0f;
-    float hudMainhandPosY = 204.0f;
-    float m_mainhandSize = 40.0f;
+    float hudMainhandPosX = 24.0f;
+    float hudMainhandPosY = 260.0f;
+    float m_mainhandSize = 32.0f;
 
     bool m_hotbarBackground = true;
-    bool m_showDamage = true;
+    bool m_showDamage = false;
     bool m_showRemaining = true;
     bool m_showMaxDurability = true;
-    bool m_showPercentage = true;
-    float m_durabilityTextSize = 14.0f;
+    bool m_showPercentage = false;
+    float m_durabilityTextSize = 12.0f;
     int m_durabilityTextPosition = 0;
     float m_durabilityTextGap = 4.0f;
     std::string m_textColor = "#FFFFFF";

@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <string>
@@ -427,7 +428,7 @@ void ArmorHudModule::onMenuRegistered() {
 
     auto help = node("editor_help", "Move ArmorHUD As One Piece", "editor", ConfigControlTypeV2::Info);
     help.key.clear();
-    help.description = "Default layout is a compact 2x3 grid (about 120x179 HUD units with Hotbar Background enabled). Drag the ArmorHUD group to move every item together. Durability labels are off by default to keep this footprint; you can enable them per item.";
+    help.description = "Default layout matches the compact vertical ArmorHUD: five slots in one column, with durability values beside armor pieces (about 120x176 HUD units). Drag the group in the HUD Editor to move it as one piece.";
     schema.node(std::move(help));
     section("snapping", "Snapping", "editor");
     auto snapping = node("snap_targets", "Snap To", "editor", ConfigControlTypeV2::ToggleGroup);
@@ -534,14 +535,26 @@ void ArmorHudModule::submitEditorElements(const ConfigSnapshot& config) {
     float minY = std::numeric_limits<float>::max();
     float maxX = std::numeric_limits<float>::lowest();
     float maxY = std::numeric_limits<float>::lowest();
-    const float widthScale = config.hotbarBackground ? HotbarCellWidth / VanillaItemSize : 1.0f;
-    const float heightScale = config.hotbarBackground ? HotbarCellHeight / VanillaItemSize : 1.0f;
-    for (const SlotConfig& slot : config.slots) {
+    const bool hasDurabilityText = config.showDamage || config.showRemaining ||
+        config.showMaxDurability || config.showPercentage;
+    for (std::size_t i = 0; i < SlotCount; ++i) {
+        const SlotConfig& slot = config.slots[i];
         if (!slot.enabled) continue;
         minX = std::min(minX, slot.x);
         minY = std::min(minY, slot.y);
-        maxX = std::max(maxX, slot.x + std::max(1.0f, slot.size * widthScale));
-        maxY = std::max(maxY, slot.y + std::max(1.0f, slot.size * heightScale));
+        maxX = std::max(maxX, slot.x + std::max(1.0f, slot.size));
+        maxY = std::max(maxY, slot.y + std::max(1.0f, slot.size));
+
+        if (i >= 4 || !slot.durability || !hasDurabilityText) continue;
+        const float textGap = std::max(config.durabilityTextGap, slot.size / 8.0f);
+        const float textWidth = config.durabilityTextSize * 7.0f;
+        if (config.durabilityTextPosition == 0) {
+            maxX = std::max(maxX, slot.x + slot.size + textGap + textWidth);
+        } else if (config.durabilityTextPosition == 1) {
+            minX = std::min(minX, slot.x - textGap - textWidth);
+        } else {
+            maxY = std::max(maxY, slot.y + slot.size + textGap + config.durabilityTextSize);
+        }
     }
 
     pl::modmenu::HudEditorElement element;
@@ -778,9 +791,9 @@ void ArmorHudModule::loadConfig(const nlohmann::json& j) {
     Module::loadConfig(j);
     std::lock_guard lock(m_configMutex);
 
-    // Migrate the previous stock vertical layout to the compact 2x3 preset,
-    // but leave any user-customized slot arrangement or durability display alone.
-    static constexpr std::array<std::pair<const char*, float>, 18> oldLayout{
+    // Migrate either stock arrangement from before the screenshot-matched
+    // preset, while leaving customized layouts and durability settings intact.
+    static constexpr std::array<std::pair<const char*, float>, 18> oldVerticalLayout{
         std::pair{"hudHelmetPosX", 24.0f}, {"hudHelmetPosY", 80.0f}, {"m_helmetSize", 48.0f},
         {"hudChestplatePosX", 24.0f}, {"hudChestplatePosY", 152.0f}, {"m_chestplateSize", 48.0f},
         {"hudLeggingsPosX", 24.0f}, {"hudLeggingsPosY", 224.0f}, {"m_leggingsSize", 48.0f},
@@ -788,34 +801,56 @@ void ArmorHudModule::loadConfig(const nlohmann::json& j) {
         {"hudOffhandPosX", 24.0f}, {"hudOffhandPosY", 368.0f}, {"m_offhandSize", 48.0f},
         {"hudMainhandPosX", 24.0f}, {"hudMainhandPosY", 440.0f}, {"m_mainhandSize", 48.0f}
     };
-    bool migrateStockLayout = true;
-    for (const auto& [key, expected] : oldLayout) {
-        if (!j.contains(key)) continue;
-        try {
-            if (std::abs(j[key].get<float>() - expected) > 0.01f) migrateStockLayout = false;
-        } catch (...) {
-            migrateStockLayout = false;
+    static constexpr std::array<std::pair<const char*, float>, 18> previousGridLayout{
+        std::pair{"hudHelmetPosX", 24.0f}, {"hudHelmetPosY", 80.0f}, {"m_helmetSize", 40.0f},
+        {"hudChestplatePosX", 94.0f}, {"hudChestplatePosY", 80.0f}, {"m_chestplateSize", 40.0f},
+        {"hudLeggingsPosX", 24.0f}, {"hudLeggingsPosY", 142.0f}, {"m_leggingsSize", 40.0f},
+        {"hudBootsPosX", 94.0f}, {"hudBootsPosY", 142.0f}, {"m_bootsSize", 40.0f},
+        {"hudOffhandPosX", 24.0f}, {"hudOffhandPosY", 204.0f}, {"m_offhandSize", 40.0f},
+        {"hudMainhandPosX", 94.0f}, {"hudMainhandPosY", 204.0f}, {"m_mainhandSize", 40.0f}
+    };
+    auto matchesLayout = [&j](const auto& layout) {
+        for (const auto& [key, expected] : layout) {
+            if (!j.contains(key)) return false;
+            try {
+                if (std::abs(j[key].get<float>() - expected) > 0.01f) return false;
+            } catch (...) {
+                return false;
+            }
         }
-    }
-    for (const char* key : {"m_helmetDurability", "m_chestplateDurability", "m_leggingsDurability",
-                            "m_bootsDurability", "m_offhandDurability", "m_mainhandDurability",
-                            "m_showDamage", "m_showRemaining", "m_showMaxDurability", "m_showPercentage"}) {
-        if (j.contains(key) && !j[key].is_boolean()) migrateStockLayout = false;
-        else if (j.contains(key) && !j[key].get<bool>()) migrateStockLayout = false;
-    }
+        return true;
+    };
+    auto booleanSettingsMatch = [&j](std::initializer_list<const char*> keys, bool expected) {
+        for (const char* key : keys) {
+            if (!j.contains(key) || !j[key].is_boolean() || j[key].get<bool>() != expected) return false;
+        }
+        return true;
+    };
+    bool defaultTextSettings = booleanSettingsMatch(
+        {"m_showDamage", "m_showRemaining", "m_showMaxDurability", "m_showPercentage"}, true);
     for (const auto& [key, expected] : {std::pair{"m_durabilityTextSize", 14.0f},
                                          std::pair{"m_durabilityTextGap", 4.0f}}) {
         if (j.contains(key)) {
             try {
-                if (std::abs(j[key].get<float>() - expected) > 0.01f) migrateStockLayout = false;
+                if (std::abs(j[key].get<float>() - expected) > 0.01f) defaultTextSettings = false;
             } catch (...) {
-                migrateStockLayout = false;
+                defaultTextSettings = false;
             }
         }
     }
-    if (j.contains("m_textColor") && j["m_textColor"].get<std::string>() != "#FFFFFF") migrateStockLayout = false;
+    if (j.contains("m_textColor") && j["m_textColor"].get<std::string>() != "#FFFFFF") defaultTextSettings = false;
     if (j.contains("m_durabilityTextPosition") &&
-        j["m_durabilityTextPosition"].get<std::string>() != "0,Right,Left,Below") migrateStockLayout = false;
+        j["m_durabilityTextPosition"].get<std::string>() != "0,Right,Left,Below") defaultTextSettings = false;
+
+    const bool migrateStockLayout = defaultTextSettings &&
+        (matchesLayout(oldVerticalLayout) &&
+             booleanSettingsMatch({"m_helmetDurability", "m_chestplateDurability", "m_leggingsDurability",
+                                   "m_bootsDurability", "m_offhandDurability", "m_mainhandDurability",
+                                   "m_helmet", "m_chestplate", "m_leggings", "m_boots", "m_offhand", "m_mainhand"}, true) ||
+         matchesLayout(previousGridLayout) &&
+             booleanSettingsMatch({"m_helmetDurability", "m_chestplateDurability", "m_leggingsDurability",
+                                   "m_bootsDurability", "m_offhandDurability", "m_mainhandDurability"}, false) &&
+             booleanSettingsMatch({"m_helmet", "m_chestplate", "m_leggings", "m_boots", "m_offhand", "m_mainhand"}, true));
 
     if (j.contains("m_helmet")) m_helmet = j["m_helmet"].get<bool>();
     if (j.contains("m_helmetDurability")) m_helmetDurability = j["m_helmetDurability"].get<bool>();
@@ -878,15 +913,25 @@ void ArmorHudModule::loadConfig(const nlohmann::json& j) {
     if (j.contains("m_snapToScreenCenter")) m_snapToScreenCenter = j["m_snapToScreenCenter"].get<bool>();
 
     if (migrateStockLayout) {
-        hudHelmetPosX = hudLeggingsPosX = hudOffhandPosX = 24.0f;
-        hudChestplatePosX = hudBootsPosX = hudMainhandPosX = 94.0f;
-        hudHelmetPosY = hudChestplatePosY = 80.0f;
-        hudLeggingsPosY = hudBootsPosY = 142.0f;
-        hudOffhandPosY = hudMainhandPosY = 204.0f;
-        m_helmetSize = m_chestplateSize = m_leggingsSize = 40.0f;
-        m_bootsSize = m_offhandSize = m_mainhandSize = 40.0f;
-        m_helmetDurability = m_chestplateDurability = m_leggingsDurability = false;
-        m_bootsDurability = m_offhandDurability = m_mainhandDurability = false;
+        hudHelmetPosX = hudChestplatePosX = hudLeggingsPosX = 24.0f;
+        hudBootsPosX = hudOffhandPosX = hudMainhandPosX = 24.0f;
+        hudHelmetPosY = 80.0f;
+        hudChestplatePosY = 116.0f;
+        hudLeggingsPosY = 152.0f;
+        hudBootsPosY = 188.0f;
+        hudOffhandPosY = 224.0f;
+        hudMainhandPosY = 260.0f;
+        m_helmetSize = m_chestplateSize = m_leggingsSize = 32.0f;
+        m_bootsSize = m_offhandSize = m_mainhandSize = 32.0f;
+        m_mainhand = false;
+        m_helmetDurability = m_chestplateDurability = m_leggingsDurability = m_bootsDurability = true;
+        m_offhandDurability = m_mainhandDurability = false;
+        m_showDamage = false;
+        m_showRemaining = m_showMaxDurability = true;
+        m_showPercentage = false;
+        m_durabilityTextSize = 12.0f;
+        m_durabilityTextPosition = 0;
+        m_durabilityTextGap = 4.0f;
     }
 }
 
