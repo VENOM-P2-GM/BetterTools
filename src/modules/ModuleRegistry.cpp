@@ -50,7 +50,15 @@
 #include "player/skinstealer.hpp"
 #include "player/autogg.hpp"
 #include "misc/hiveutils.hpp"
+#include "misc/hitsound.hpp"
+#include "misc/commentkey.hpp"
+#include "misc/commandhotkey.hpp"
 #include "visual/swingmodifier.hpp"
+#include "visual/wings.hpp"
+#include "visual/jumpcircle.hpp"
+#include "visual/damagecircle.hpp"
+#include "visual/hitrange.hpp"
+#include "hud/paperdoll.hpp"
 
 ModuleRegistry& ModuleRegistry::get() {
     static ModuleRegistry registry;
@@ -79,6 +87,12 @@ void ModuleRegistry::onFrame() {
 bool ModuleRegistry::onMouseEvent(int button, bool isDown) {
     bool consumed = false;
     for (auto* module : mView) if (module->onMouseEvent(button, isDown)) consumed = true;
+    return consumed;
+}
+
+bool ModuleRegistry::onKeyEvent(int key, bool isDown) {
+    bool consumed = false;
+    for (auto* module : mView) if (module->onKeyEvent(key, isDown)) consumed = true;
     return consumed;
 }
 
@@ -145,4 +159,12 @@ void registerAllModules() {
     registry.emplace<ShulkerPreviewModule>();
     registry.emplace<ConnectedGlassModule>();
     registry.emplace<ForceGlobalRPModule>();
+    registry.emplace<HitSoundModule>();
+    registry.emplace<CommentKey>();
+    registry.emplace<CommandHotkeyModule>();
+    registry.emplace<WingsModule>();
+    registry.emplace<PaperDollModule>();
+    registry.emplace<JumpCircleModule>();
+    registry.emplace<DamageCircleModule>();
+    registry.emplace<HitRangeModule>();
 }

@@ -3,6 +3,7 @@
 #include "config/ConfigManager.hpp"
 #include "launcher/ModuleMenu.hpp"
 #include "launcher/OverlayBridge.hpp"
+#include "launcher/ExternalButtonRefresh.hpp"
 #include "modules/ModuleRegistry.hpp"
 #include "modules/misc/nodisconnect.hpp"
 #include "core/memory/Hooks.hpp"
@@ -104,6 +105,9 @@ void Runtime::wireEvents() {
         bus().publish(event);
         return event.cancelled();
     });
+    pl::input::registerKeyCallback([](const pl::input::KeyEvent& input) {
+        return ModuleRegistry::get().onKeyEvent(input.keyCode, input.isKeyDown);
+    });
 }
 
 bool Runtime::install() {
@@ -128,6 +132,7 @@ void Runtime::minecraftLoaded() {
 bool Runtime::load(pl::mod::ModContext& context) {
     mModId = context.id();
     launcher::initializeOverlayBridge(context.javaVm());
+    launcher::setJavaVm(context.javaVm());
     mResourceDirectory = context.resourceDir();
     bettertools::config::ConfigManager::get().setConfigPath((context.configDir() / "config.json").string());
     if (!launcherContext()) return true;

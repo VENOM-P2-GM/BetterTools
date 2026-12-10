@@ -8,6 +8,10 @@ namespace bettertools::sdk::offsets {
 namespace Player {
 inline constexpr std::size_t mName = 0xB40;
 inline constexpr std::size_t mSkin = 0xA30;
+// Candidate Player-owned GameMode offsets for supported client revisions.
+inline constexpr std::size_t mGameMode = 0xA08;
+inline constexpr std::size_t mGameModeLegacy = 0xAC8;
+inline constexpr std::size_t mGameModeAlt = 0xAB8;
 }
 
 namespace Actor {
@@ -21,6 +25,11 @@ inline constexpr std::size_t mHurtTime = 0x1B4;
 inline constexpr std::size_t mCategories = 0x228;
 inline constexpr std::size_t mNameTagHash = 0x1A0;
 inline constexpr std::size_t mFilteredNameTag = 0x2F0;
+}
+
+namespace ActorCategories {
+inline constexpr std::uint32_t IsPlayer = 1u << 0;
+inline constexpr std::uint32_t IsMob = 1u << 1;
 }
 
 namespace ActorDataIds {
