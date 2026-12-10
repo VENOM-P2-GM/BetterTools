@@ -1,6 +1,7 @@
 #include "hitrange.hpp"
 #include "hitrange_geometry.hpp"
 #include "hitbox_interp.hpp"
+#include "sdk/world/NearbyActors.hpp"
 #include "core/memory/Hooks.hpp"
 #include "core/RenderState.hpp"
 #include <bettertools/events/AttackEvent.hpp>
@@ -49,18 +50,6 @@ using IsSolidBlockingBlock = bool (*)(void*, const BlockPosI&);
 // as a requirement or a veto for the camera-independent green decision.
 using LevelGetHitResult = void* (*)(void*);
 using HitResultGetEntity = void* (*)(void*);
-
-struct DistanceSortedActor {
-    void* mActor;
-    float mDistance;
-    float _pad;
-};
-struct ActorVec {
-    DistanceSortedActor* begin;
-    DistanceSortedActor* end;
-    DistanceSortedActor* cap;
-};
-using FetchNearby = ActorVec (*)(void*, void*, int);
 
 struct HashedString {
     std::uint64_t hash = 0;
@@ -114,7 +103,6 @@ TessColor tessColor = nullptr;
 Vertex tessVertex = nullptr;
 RenderMesh renderMesh = nullptr;
 RenderLevel originalRender = nullptr;
-FetchNearby fetchNearby = nullptr;
 IsSolidBlockingBlock isSolidBlockingBlock = nullptr;
 LevelGetHitResult levelGetHitResult = nullptr;
 HitResultGetEntity hitResultGetEntity = nullptr;
@@ -500,54 +488,58 @@ void tick(void* rawPlayer) {
 
     std::vector<TargetState> nextTargets;
     std::vector<hitrange::TargetCandidate> candidates;
-    if (fetchNearby) {
+    {
         Vec3 extent{reach + scanPadding, reach + scanPadding, reach + scanPadding};
-        const ActorVec actors = fetchNearby(rawPlayer, &extent, 1);
-        if (actors.begin && actors.end > actors.begin) {
-            const std::size_t count = std::min(
-                static_cast<std::size_t>(actors.end - actors.begin), maxScannedTargets);
-            for (std::size_t i = 0; i < count; ++i) {
-                void* actor = actors.begin[i].mActor;
-                if (!actor || actor == rawPlayer || reinterpret_cast<std::uintptr_t>(actor) < 0x1000) continue;
-                const auto categories = reinterpret_cast<bettertools::sdk::Actor*>(actor)->categories();
-                const bool isPlayer = (categories & off::ActorCategories::IsPlayer) != 0;
-                const bool isMob = !isPlayer && (categories & off::ActorCategories::IsMob) != 0;
-                if (!((isPlayer && module->showPlayers) || (isMob && module->showMobs))) continue;
-                const AABB box = reinterpret_cast<bettertools::sdk::Actor*>(actor)->bounds();
-                if (!hitrange::validBox(box)) continue;
-                const hitrange::TargetCandidate candidate{actor, box};
-                candidates.push_back(candidate);
-                const bool gameConfirmed = gameActor && gameActor == actor;
-                const bool rawInRange = hitrange::candidateHittable(
-                    candidate, reach, eye, sight, gameConfirmed);
-                if (nextTargets.size() >= maxTargetRings) continue; // keep scanning for the verdict
+        // NearbyActors owns the native vector returned by the game and releases
+        // its buffer on scope exit. Keeping this RAII wrapper is essential: the
+        // query runs every tick, so leaking its result would eventually exhaust
+        // the world's native heap.
+        bettertools::sdk::NearbyActors nearby(
+            reinterpret_cast<bettertools::sdk::Actor*>(rawPlayer), extent, 1);
+        const auto actors = nearby.entries();
+        const std::size_t count = std::min(actors.size(), maxScannedTargets);
+        for (std::size_t i = 0; i < count; ++i) {
+            void* actor = actors[i].actor;
+            if (!actor || actor == rawPlayer ||
+                reinterpret_cast<std::uintptr_t>(actor) < 0x1000) continue;
+            const auto categories = reinterpret_cast<bettertools::sdk::Actor*>(actor)->categories();
+            const bool isPlayer = (categories & off::ActorCategories::IsPlayer) != 0;
+            const bool isMob = !isPlayer && (categories & off::ActorCategories::IsMob) != 0;
+            if (!((isPlayer && module->showPlayers) || (isMob && module->showMobs))) continue;
+            const AABB box = reinterpret_cast<bettertools::sdk::Actor*>(actor)->bounds();
+            if (!hitrange::validBox(box)) continue;
+            const hitrange::TargetCandidate candidate{actor, box};
+            candidates.push_back(candidate);
+            const bool gameConfirmed = gameActor && gameActor == actor;
+            const bool rawInRange = hitrange::candidateHittable(
+                candidate, reach, eye, sight, gameConfirmed);
+            if (nextTargets.size() >= maxTargetRings) continue; // keep scanning for the verdict
 
-                TargetState target;
-                target.actor = actor;
-                target.box = box;
-                target.lastSeen = now;
-                target.held = false;
-                const Vec3 desiredCenter = hitrange::feetCenter(box);
-                auto old = std::find_if(previousTargets.begin(), previousTargets.end(),
-                    [actor](const TargetState& t) { return t.actor == actor; });
-                if (old != previousTargets.end()) {
-                    target.track = old->track;
-                    target.sampleTime = old->sampleTime;
-                    target.hold = old->hold;
-                    target.stableCenter = hitrange::stepToward(
-                        old->stableCenter, desiredCenter, hitrange::maxCenterStep);
-                    const float elapsed = target.sampleTime == Clock::time_point{}
-                        ? 0.05f : std::chrono::duration<float>(now - target.sampleTime).count();
-                    if (hitbox::pushSample(target.track, target.stableCenter, elapsed))
-                        target.sampleTime = now;
-                } else {
-                    target.stableCenter = desiredCenter;
-                    hitbox::pushSample(target.track, target.stableCenter, 0.05f);
+            TargetState target;
+            target.actor = actor;
+            target.box = box;
+            target.lastSeen = now;
+            target.held = false;
+            const Vec3 desiredCenter = hitrange::feetCenter(box);
+            auto old = std::find_if(previousTargets.begin(), previousTargets.end(),
+                [actor](const TargetState& t) { return t.actor == actor; });
+            if (old != previousTargets.end()) {
+                target.track = old->track;
+                target.sampleTime = old->sampleTime;
+                target.hold = old->hold;
+                target.stableCenter = hitrange::stepToward(
+                    old->stableCenter, desiredCenter, hitrange::maxCenterStep);
+                const float elapsed = target.sampleTime == Clock::time_point{}
+                    ? 0.05f : std::chrono::duration<float>(now - target.sampleTime).count();
+                if (hitbox::pushSample(target.track, target.stableCenter, elapsed))
                     target.sampleTime = now;
-                }
-                target.inRange = target.hold.update(rawInRange, nowSeconds);
-                nextTargets.push_back(std::move(target));
+            } else {
+                target.stableCenter = desiredCenter;
+                hitbox::pushSample(target.track, target.stableCenter, 0.05f);
+                target.sampleTime = now;
             }
+            target.inRange = target.hold.update(rawInRange, nowSeconds);
+            nextTargets.push_back(std::move(target));
         }
     }
 
@@ -723,7 +715,7 @@ void HitRangeModule::onInit() {
     auto mesh = resolve(SignatureId::MeshHelpersRenderMeshImmediately2);
     if (!mesh) mesh = resolve(SignatureId::MeshHelpersRenderMeshImmediately);
     renderMesh = reinterpret_cast<RenderMesh>(mesh);
-    fetchNearby = reinterpret_cast<FetchNearby>(resolve(SignatureId::ActorFetchNearbyActorsSorted));
+    bettertools::sdk::NearbyActors::initialize();
     isSolidBlockingBlock = reinterpret_cast<IsSolidBlockingBlock>(
         resolve(SignatureId::BlockSourceIsSolidBlockingBlock));
     levelGetHitResult = reinterpret_cast<LevelGetHitResult>(

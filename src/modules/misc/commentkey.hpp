@@ -28,6 +28,7 @@ public:
     ~CommentKey() override;
 
     void onInit() override;
+    void onDisable() override;
     bool onKeyEvent(int keyCode, bool isDown) override;
 
     void loadConfig(const nlohmann::json& j) override;
@@ -53,6 +54,7 @@ public:
 
 private:
     void sendTextPacket(const std::string& text);
+    void processPendingMessages();
     void syncOverlayButtons();
     void unregisterOverlayButtons();
 
@@ -63,6 +65,7 @@ private:
 
     std::vector<Comment> mComments;
     std::vector<bool> mKeyDown;
+    std::vector<std::string> mPendingMessages;
     std::function<void(const std::string&)> mSendFunc;
     std::chrono::steady_clock::time_point mLastSendTime{};
     mutable std::mutex mMutex;

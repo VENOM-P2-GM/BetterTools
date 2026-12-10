@@ -2,6 +2,8 @@
 
 #include <bettertools/memory/Signatures.hpp>
 #include <bettertools/sdk/Offsets.hpp>
+#include <bettertools/events/EventBus.hpp>
+#include <bettertools/events/LocalPlayerTickEvent.hpp>
 
 #include "core/GameHooks.hpp"
 #include "modules/ModuleRegistry.hpp"
@@ -91,6 +93,35 @@ CommentKey::~CommentKey() {
 
 void CommentKey::onInit() {
     syncOverlayButtons();
+    bettertools::events::bus().subscribe<bettertools::events::LocalPlayerTickEvent>(
+        [this](auto& event) {
+            if (event.player) processPendingMessages();
+        });
+}
+
+void CommentKey::onDisable() {
+    std::lock_guard<std::mutex> lock(mMutex);
+    mPendingMessages.clear();
+    std::fill(mKeyDown.begin(), mKeyDown.end(), false);
+}
+
+// Overlay callbacks can arrive on the launcher's UI thread. Defer game packet
+// construction and sending to LocalPlayerTickEvent so Bedrock's packet sender
+// is only touched from the game thread.
+void CommentKey::processPendingMessages() {
+    std::vector<std::string> pending;
+    std::function<void(const std::string&)> sendFunc;
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        if (!enabled) {
+            mPendingMessages.clear();
+            return;
+        }
+        pending.swap(mPendingMessages);
+        sendFunc = mSendFunc;
+    }
+    if (!sendFunc) return;
+    for (const auto& text : pending) sendFunc(text);
 }
 
 void CommentKey::applyDefaultComments() {
@@ -107,8 +138,6 @@ bool CommentKey::onKeyEvent(int keyCode, bool isDown) {
     if (!enabled || keyCode < 0)
         return false;
 
-    std::function<void(const std::string&)> sendFunc;
-    std::string text;
     bool matched = false;
 
     {
@@ -143,14 +172,12 @@ bool CommentKey::onKeyEvent(int keyCode, bool isDown) {
                 break;
 
             mLastSendTime = now;
-            sendFunc = mSendFunc;
-            text = comment.text;
+            if (mPendingMessages.size() >= 16) mPendingMessages.erase(mPendingMessages.begin());
+            mPendingMessages.push_back(comment.text);
             break;
         }
     }
 
-    if (sendFunc)
-        sendFunc(text);
     return matched;
 }
 
@@ -258,20 +285,12 @@ void CommentKey::updateComment(std::size_t index, std::string text, int keyCode,
 }
 
 void CommentKey::sendComment(std::size_t index) {
-    std::function<void(const std::string&)> sendFunc;
-    std::string text;
-    {
-        std::lock_guard<std::mutex> lock(mMutex);
-        if (!enabled || index >= mComments.size())
-            return;
-        const auto& comment = mComments[index];
-        if (!comment.enabled || comment.text.empty())
-            return;
-        sendFunc = mSendFunc;
-        text = comment.text;
-    }
-    if (sendFunc)
-        sendFunc(text);
+    std::lock_guard<std::mutex> lock(mMutex);
+    if (!enabled || index >= mComments.size()) return;
+    const auto& comment = mComments[index];
+    if (!comment.enabled || comment.text.empty()) return;
+    if (mPendingMessages.size() >= 16) mPendingMessages.erase(mPendingMessages.begin());
+    mPendingMessages.push_back(comment.text);
 }
 
 void CommentKey::loadConfig(const nlohmann::json& j) {
