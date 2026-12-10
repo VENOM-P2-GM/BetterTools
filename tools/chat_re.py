@@ -24,8 +24,9 @@ import struct
 import subprocess
 import sys
 
+VERSION = "v3"
 SO_PATH = os.environ.get("SO_PATH", "/content/drive/MyDrive/libminecraftpe.so")
-REPORT_PATH = os.environ.get("REPORT_PATH", "/content/drive/MyDrive/chat_re_report2.txt")
+REPORT_PATH = os.environ.get("REPORT_PATH", "/content/drive/MyDrive/chat_re_report3.txt")
 
 try:
     import numpy as np
@@ -156,9 +157,15 @@ class Arm64Text:
     def __init__(self, blob, sections):
         self.blob = blob
         self.va, self.off, self.size = sections[".text"]
-        raw = blob[self.off:self.off + self.size]
-        raw = raw[: len(raw) // 4 * 4]
-        self.words = np.frombuffer(raw, dtype="<u4") if np is not None else None
+        count = self.size // 4
+        self.words = None
+        if np is not None:
+            try:
+                # frombuffer on the mmap avoids copying ~200 MB.
+                self.words = np.frombuffer(blob, dtype="<u4", count=count, offset=self.off)
+            except (TypeError, ValueError, BufferError):
+                raw = blob[self.off:self.off + count * 4]
+                self.words = np.frombuffer(raw, dtype="<u4")
 
     def xrefs_to(self, target_va):
         w = self.words
@@ -203,6 +210,18 @@ class Arm64Text:
             pos -= 4
         return None
 
+    def literal_refs(self, target_va, limit=8):
+        """Occurrences of target_va as an 8-byte literal inside .text."""
+        needle = struct.pack("<Q", target_va)
+        hits, pos = [], self.off
+        while len(hits) < limit:
+            i = BLOB.find(needle, pos, self.off + self.size)
+            if i < 0:
+                break
+            hits.append(self.va + (i - self.off))
+            pos = i + 1
+        return hits
+
     def packet_id_functions(self, packet_id):
         mov = struct.pack("<I", 0x52800000 | ((packet_id & 0xFFFF) << 5))
         pattern = mov + struct.pack("<I", 0xD65F03C0)
@@ -240,16 +259,25 @@ SECTIONS, ORDER = {}, []
 
 class Tee:
     def __init__(self, path):
-        self.file = open(path, "w", encoding="utf-8")
+        self.path = path
+        self.file = None
+        try:
+            self.file = open(path, "w", encoding="utf-8")
+        except OSError:
+            pass
         self.out = sys.stdout
 
     def write(self, text):
         self.out.write(text)
-        self.file.write(text)
+        self.out.flush()
+        if self.file:
+            self.file.write(text)
+            self.file.flush()
 
     def flush(self):
         self.out.flush()
-        self.file.flush()
+        if self.file:
+            self.file.flush()
 
 
 def report(title):
@@ -258,18 +286,20 @@ def report(title):
     print("=" * 72)
 
 
-def main():
+def run():
     global BLOB, SECTIONS, ORDER
+    print("chat_re %s" % VERSION, flush=True)
+    print("exists(%s) = %s" % (SO_PATH, os.path.exists(SO_PATH)), flush=True)
     if not os.path.exists(SO_PATH):
         print("missing file:", SO_PATH)
         return
 
+    import time
+    t0 = time.time()
     SECTIONS, ORDER = read_sections(SO_PATH)
-    try:
-        sys.stdout = Tee(REPORT_PATH)
-        print("report also written to", REPORT_PATH)
-    except OSError:
-        pass
+    sys.stdout = Tee(REPORT_PATH)
+    print("report also written to", REPORT_PATH)
+    print("sections parsed in %.1fs" % (time.time() - t0))
 
     print("file :", SO_PATH, "(%d bytes)" % os.path.getsize(SO_PATH))
     for name in (".text", ".rodata", ".data.rel.ro", ".data.rel.ro.local"):
@@ -277,8 +307,12 @@ def main():
             addr, off, size = SECTIONS[name]
             print("%-18s VA 0x%x  file 0x%x  size 0x%x" % (name, addr, off, size))
 
-    BLOB = open(SO_PATH, "rb").read()
+    import mmap
+    handle = open(SO_PATH, "rb")
+    BLOB = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
+    print("mapped %d bytes in %.1fs" % (len(BLOB), time.time() - t0))
     text = Arm64Text(BLOB, SECTIONS)
+    print("text indexed in %.1fs" % (time.time() - t0))
 
     # ---- 1. the class name ----------------------------------------------
     report("1. type_info name 'ChatPacket'")
@@ -319,11 +353,21 @@ def main():
     report("3. code that loads the vtable (ChatPacket constructor)")
     ctors = []
     for vt_va in vtables:
-        for ref in text.xrefs_to(vt_va):
+        refs = text.xrefs_to(vt_va)
+        print("  vtable 0x%x: %d adrp/add reference(s)" % (vt_va, len(refs)))
+        for ref in refs:
             start = text.func_start(ref)
-            print("  xref 0x%x -> function start %s" % (ref, ("0x%x" % start) if start else "?"))
+            print("    xref 0x%x -> function start %s" % (ref, ("0x%x" % start) if start else "?"))
             if start and start not in ctors:
                 ctors.append(start)
+        if not refs:
+            # Some constructors load the vtable from a literal pool instead.
+            for lit in text.literal_refs(vt_va):
+                start = text.func_start(lit)
+                print("    literal 0x%x -> function start %s" %
+                      (lit, ("0x%x" % start) if start else "?"))
+                if start and start not in ctors:
+                    ctors.append(start)
 
     # ---- 4. callers -----------------------------------------------------
     report("4. callers of the constructor (factory + chat send)")
@@ -425,6 +469,15 @@ def selftest():
     calls = text.calls_to(ctor)
     assert calls == [0x1C04], [hex(c) for c in calls]
     print("selftest ok")
+
+
+def main():
+    try:
+        run()
+    except BaseException:
+        import traceback
+        traceback.print_exc()
+        raise
 
 
 if __name__ == "__main__":
