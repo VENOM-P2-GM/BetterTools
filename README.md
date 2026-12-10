@@ -17,13 +17,11 @@ The source is public so people can study how a real LeviLauncher mod is structur
 
 ## Modules
 
-**Visual:** Breadcrumbs, Chunk Border, Cinematic Camera, Colored Lights, Connected Glass, Fog Color, Freelook, Fullbright, Glint Color, Hitbox, Light Overlay, MapPreview, Motion Blur, NoFog, ShulkerPreview, Swing Modifier, Third Person Nametag, TNT Timer, View Model, Zoom
+**Visual:** Hitbox
 
-**HUD:** ArmorHUD, Arrow Counter, Break Indicator, Chat Heads, Combo Display, Compass, Debug Menu, Inventory HUD, Keystrokes, Ping Counter, Player Coords, Pot Counter, PotionHUD, Reach Counter, Speed Display, Tablist, Totem Counter, World Time
+**HUD:** ArmorHUD, Crosshair, Inventory HUD
 
-**Player:** AutoGG, AutoSprint, Nick, Quick Loot, Skin Stealer, Time Changer, Weather Changer
-
-**Misc:** Chat Timestamps, CPS Limiter, ForceGlobalRP, Hive Utils, No Disconnect, No Touch Border
+**Hitbox** can display separate player, mob, and item/non-mob boxes. It includes optional box smoothing, adjustable line thickness, crosshair highlighting, and solid-block occlusion when the game block query is available. The overlay does not modify collisions or attack reach.
 
 ## System Requirements
 

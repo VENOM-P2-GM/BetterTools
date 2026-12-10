@@ -47,8 +47,6 @@ void ConfigManager::load() {
             for (auto* mod : ModuleRegistry::get().modules()) {
                 if (modulesObj.contains(mod->name)) {
                     mod->loadConfig(modulesObj[mod->name]);
-                } else if (std::string_view(mod->name) == "Hive Utils" && modulesObj.contains("AutoReQ")) {
-                    mod->loadConfig(modulesObj["AutoReQ"]);
                 }
             }
         }

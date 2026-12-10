@@ -684,8 +684,7 @@ void CrosshairModule::onInit() {
 
     // Observe the camera perspective so the "Show In Third Person" option
     // can suppress the custom crosshair while in third/back or third/front
-    // view. The hook chains safely with View Model and Hitbox, which hook
-    // the same signature.
+    // view.
     if (!m_perspectiveHooked) {
         uintptr_t perspective = bettertools::memory::resolve(bettertools::memory::SignatureId::GetPerspective);
         if (perspective != 0 &&
