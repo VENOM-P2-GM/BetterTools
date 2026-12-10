@@ -32,11 +32,13 @@ pl::log::Logger& logger() {
 using SendToServerFn = void* (*)(void*, void*);
 using GetPacketSenderFn = void* (*)(void*);
 using GetLocalPlayerFn = void* (*)(void*);
+using GetNameTagFn = std::string (*)(void*);
 using CreatePacketFn = std::shared_ptr<void> (*)(int);
 
 SendToServerFn g_sendToServer = nullptr;
 GetPacketSenderFn g_getPacketSender = nullptr;
 GetLocalPlayerFn g_getLocalPlayer = nullptr;
+GetNameTagFn g_getNameTag = nullptr;
 CreatePacketFn g_createPacket = nullptr;
 
 bool resolvePacketFunctions() {
@@ -54,6 +56,11 @@ bool resolvePacketFunctions() {
         g_getLocalPlayer = reinterpret_cast<GetLocalPlayerFn>(
             bettertools::memory::resolve(
                 bettertools::memory::SignatureId::ClientInstanceGetLocalPlayer));
+    }
+    if (!g_getNameTag) {
+        g_getNameTag = reinterpret_cast<GetNameTagFn>(
+            bettertools::memory::resolve(
+                bettertools::memory::SignatureId::ActorGetNameTag));
     }
     if (!g_createPacket) {
         g_createPacket = reinterpret_cast<CreatePacketFn>(
@@ -92,6 +99,37 @@ constexpr const char* commentButtonActiveSvg = R"svg(<svg viewBox="0 0 64 64" xm
         <path fill="#8B8B8B" stroke="#5B5B5B" stroke-width="2" d="M6,6 L58,6 L58,58 L6,58 Z M8,8 L56,8 L56,56 L8,56 Z"/>
     </g>
 </svg>)svg";
+
+// Name tags may carry Bedrock formatting codes ("\xC2\xA7" + code). The chat
+// packet carries plain text, so they are stripped before the name is used as
+// the message author.
+std::string stripFormatting(std::string value) {
+    std::string result;
+    result.reserve(value.size());
+    for (std::size_t i = 0; i < value.size();) {
+        if (i + 3 <= value.size() &&
+            static_cast<unsigned char>(value[i]) == 0xC2u &&
+            static_cast<unsigned char>(value[i + 1]) == 0xA7u) {
+            i += 3;
+            continue;
+        }
+        if (static_cast<unsigned char>(value[i]) == 0xA7u && i + 2 <= value.size()) {
+            i += 2;
+            continue;
+        }
+        result.push_back(value[i++]);
+    }
+    return result;
+}
+
+// The vanilla chat packet carries the sender's name; some servers validate it
+// (or use it for their chat format) and drop clients that send an empty one.
+std::string playerName(void* player) {
+    if (!g_getNameTag || !player) return {};
+    std::string name = stripFormatting(g_getNameTag(player));
+    if (name.size() > 64) name.resize(64);
+    return name;
+}
 
 void readColor(const nlohmann::json& value, std::uint32_t& out) {
     if (value.is_string()) {
@@ -478,6 +516,13 @@ void CommentHotkeyModule::sendTextPacket(const std::string& text) {
 
     namespace TextPacketPayload = bettertools::sdk::offsets::TextPacketPayload;
 
+    // Diagnostic: what the factory created before any field is touched.
+    logger().debug("CommentHotkey: factory variant={} message={} byte(s)",
+                   *reinterpret_cast<const std::uint32_t*>(
+                       payload + TextPacketPayload::mVariantIndex),
+                   reinterpret_cast<const std::string*>(
+                       payload + TextPacketPayload::MessageOnly::mMessage)->size());
+
     // The factory builds a raw (MessageOnly) text packet, so its message
     // string is live at the union offset. Destroy it before switching the
     // packet to the AuthorAndMessage variant and constructing the two strings
@@ -487,12 +532,19 @@ void CommentHotkeyModule::sendTextPacket(const std::string& text) {
         payload + TextPacketPayload::MessageOnly::mMessage)->~basic_string();
 
     *reinterpret_cast<std::uint32_t*>(payload + TextPacketPayload::mVariantIndex) = 1;
-    // TextPacketType::Chat. The server fills in the author.
+    // TextPacketType::Chat, with the sender name filled in like the vanilla
+    // client does.
+    const std::string author = playerName(player);
     *reinterpret_cast<std::uint8_t*>(payload + TextPacketPayload::AuthorAndMessage::mType) = 1;
     new (reinterpret_cast<void*>(payload + TextPacketPayload::AuthorAndMessage::mAuthor))
-        std::string();
+        std::string(author);
     new (reinterpret_cast<void*>(payload + TextPacketPayload::AuthorAndMessage::mMessage))
         std::string(text);
+
+    logger().debug("CommentHotkey: built type={} author='{}' message='{}' game='{}'",
+                   static_cast<int>(*reinterpret_cast<const std::uint8_t*>(
+                       payload + TextPacketPayload::AuthorAndMessage::mType)),
+                   author, text, bettertools::core::gamehooks::gameVersion());
 
     void* sender = g_getPacketSender(client);
     if (!sender) {

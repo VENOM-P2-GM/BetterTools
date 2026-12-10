@@ -65,7 +65,7 @@ std::array<bettertools::hooks::Handle, 26> handles{};
 std::size_t handleCount = 0;
 std::mutex installMutex;
 bool installed = false;
-std::string gameVersion;
+std::string g_gameVersion;
 thread_local std::uint32_t gameModeActionDepth = 0;
 
 template <class Function>
@@ -125,7 +125,7 @@ AttackKind attackKindFor(void* gameMode) {
 
 std::string versionDetour(void* self) {
     std::string version = versionOriginal ? versionOriginal(self) : std::string{};
-    if (gameVersion.empty()) gameVersion = version;
+    if (g_gameVersion.empty()) g_gameVersion = version;
     return std::string("\xC2\xA7" "b") + std::string(bettertools::Name) + " v" + std::string(bettertools::Version) + " " + "\xC2\xA7" "fby " + "\xC2\xA7" "e" + std::string(bettertools::Author) + " " + "\xC2\xA7" "f- " + "\xC2\xA7" "r" + version;
 }
 
@@ -347,6 +347,10 @@ void uninstall() {
 
 void* clientInstance() {
     return currentClientInstance.load(std::memory_order_acquire);
+}
+
+const std::string& gameVersion() {
+    return g_gameVersion;
 }
 
 }
