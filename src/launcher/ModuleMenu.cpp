@@ -176,7 +176,10 @@ void registerModulesWithLauncher() {
                 float minVal = 0.0f;
                 float maxVal = 100.0f;
 
-                if (std::string_view(mod->name) == "Motion Blur" && kLower == "intensity") {
+                if (std::string_view(mod->name) == "Hitbox" && kLower == "linethickness") {
+                    minVal = 1.0f;
+                    maxVal = 20.0f;
+                } else if (std::string_view(mod->name) == "Motion Blur" && kLower == "intensity") {
                     maxVal = 5.0f;
                 } else if (std::string_view(mod->name) == "Motion Blur" && kLower == "opacity") {
                     maxVal = 2.0f;
