@@ -237,7 +237,12 @@ void CommentHotkeyModule::onFrame() {
         if (m_pendingComments.empty()) return;
         pending.swap(m_pendingComments);
     }
-    for (const auto& text : pending) sendChatMessage(text);
+    bool sendAsMe = false;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        sendAsMe = m_sendAsMe;
+    }
+    for (const auto& text : pending) sendChatMessage(text, sendAsMe);
 }
 
 void CommentHotkeyModule::queueComment(const std::string& text) {
@@ -422,11 +427,16 @@ void CommentHotkeyModule::loadConfig(const nlohmann::json& j) {
     if (j.contains("cooldownTime") && j["cooldownTime"].is_number_integer())
         cooldown = std::clamp(j["cooldownTime"].get<int>(), 0, 60000);
 
+    bool sendAsMe = m_sendAsMe;
+    if (j.contains("m_sendAsMe") && j["m_sendAsMe"].is_boolean())
+        sendAsMe = j["m_sendAsMe"].get<bool>();
+
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_buttonScale = scale;
         m_buttonOpacity = opacity;
         m_cooldownMs = cooldown;
+        m_sendAsMe = sendAsMe;
         applyDefaultCommentsLocked();
 
         for (std::size_t i = 0; i < MaxComments; ++i) {
@@ -500,6 +510,7 @@ void CommentHotkeyModule::saveConfig(nlohmann::json& j) {
     j["cooldownTime"] = m_cooldownMs;
     j["m_buttonScale"] = m_buttonScale;
     j["m_buttonOpacity"] = m_buttonOpacity;
+    j["m_sendAsMe"] = m_sendAsMe;
 
     // Always emit every slot with its full key set so the menu registers the
     // fields at startup; a disabled slot emits defaults that take effect as
@@ -537,6 +548,7 @@ namespace {
 // packet instead of dropping the message.
 constexpr int kTextPacketId = 9;
 constexpr int kChatPacketId = 361;
+constexpr int kCommandRequestPacketId = 77;
 
 // The game reports its version in several shapes: "1.26.70", "v26.70",
 // "1.26.70.3". Only the first numeric groups are meaningful, and a build that
@@ -630,7 +642,32 @@ bool fillChatPacket(void* packet, const std::string& author, const std::string& 
 
 } // namespace
 
-void CommentHotkeyModule::sendChatMessage(const std::string& text) {
+void CommentHotkeyModule::sendMeCommand(const std::string& text, void* sender) {
+    std::shared_ptr<void> packet = g_createPacket(kCommandRequestPacketId);
+    if (!packet) {
+        logger().error("CommentHotkey: CommandRequestPacket allocation failed");
+        return;
+    }
+
+    const std::uintptr_t payload = reinterpret_cast<std::uintptr_t>(packet.get()) +
+                                   bettertools::sdk::offsets::Packet::Size;
+
+    namespace CommandPayload = bettertools::sdk::offsets::CommandRequestPacketPayload;
+    const std::string command = "/me " + text;
+    *reinterpret_cast<std::string*>(payload + CommandPayload::mCommand) = command;
+
+    // CommandOriginType::Player, sent like the vanilla client sends chat
+    // commands, with the internal source flag the command hotkey also sets.
+    *reinterpret_cast<std::uint8_t*>(
+        payload + CommandPayload::mOrigin + bettertools::sdk::offsets::CommandOriginData::mType) = 0;
+    *reinterpret_cast<bool*>(payload + CommandPayload::mInternalSource) = true;
+
+    logger().debug("CommentHotkey: /me command '{}' ({} byte(s))", command, command.size());
+    g_sendToServer(sender, packet.get());
+    logger().debug("CommentHotkey: /me send returned");
+}
+
+void CommentHotkeyModule::sendChatMessage(const std::string& text, bool sendAsMe) {
     if (text.empty()) return;
     if (!resolvePacketFunctions()) {
         logger().warn("CommentHotkey: packet functions unavailable");
@@ -664,6 +701,11 @@ void CommentHotkeyModule::sendChatMessage(const std::string& text) {
         return;
     }
 
+    if (sendAsMe) {
+        sendMeCommand(text, sender);
+        return;
+    }
+
     // 1.26.70+ routes player chat through ChatPacket. Build the signed-chat
     // block unsigned, exactly like a client that cannot reach the chat service.
     if (versionAtLeast(1, 26, 70)) {
@@ -674,6 +716,9 @@ void CommentHotkeyModule::sendChatMessage(const std::string& text) {
                 author, text, bettertools::core::gamehooks::gameVersion());
             g_sendToServer(sender, chat.get());
             logger().debug("CommentHotkey: ChatPacket send returned");
+            logger().debug(
+                "CommentHotkey: unsigned chat may be dropped; enable 'Send As Me' "
+                "in the module settings if nothing appears");
             return;
         }
         logger().warn("CommentHotkey: ChatPacket unavailable, using TextPacket");

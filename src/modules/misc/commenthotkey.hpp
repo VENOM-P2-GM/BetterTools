@@ -37,6 +37,7 @@
 //   cooldownTime       minimum delay between keyboard-triggered comments (ms)
 //   m_buttonScale      uniform multiplier applied to every button
 //   m_buttonOpacity    opacity baked into the SVG frame and label alpha
+//   m_sendAsMe         send comments as "/me <text>" instead of a chat packet
 //   m_commentN         slot toggle
 //   m_commentNText     the chat message
 //   m_commentNKeybind  Android key code (0 = no keyboard binding)
@@ -87,7 +88,9 @@ private:
 
     // Sends one comment as chat. chat must run on the game thread: it touches
     // the packet factory and the network stack.
-    static void sendChatMessage(const std::string& text);
+    static void sendChatMessage(const std::string& text, bool sendAsMe);
+    // "/me" goes through a command packet, which needs no chat signature.
+    static void sendMeCommand(const std::string& text, void* sender);
 
     // Guarded by m_mutex: the menu callback that edits comments can run on a
     // different thread than the game's key hook.
@@ -110,4 +113,10 @@ private:
     // each Comment remain available for per-button sizing.
     float m_buttonScale = 1.0f;
     float m_buttonOpacity = 0.85f;
+
+    // 1.26.70+ player chat is signed by the Mojang chat service. A packet built
+    // by a mod stays unsigned, and receivers drop unsigned chat on policy, so
+    // the message never shows. "/me" reaches chat through a command packet that
+    // needs no signature and is available to every player (permission level 0).
+    bool m_sendAsMe = false;
 };
