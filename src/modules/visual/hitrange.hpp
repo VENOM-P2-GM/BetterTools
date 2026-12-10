@@ -14,7 +14,7 @@ public:
     void loadConfig(const nlohmann::json& j) override;
     void saveConfig(nlohmann::json& j) override;
 
-    float hitRange = 2.9f;
+    float hitRange = 3.0f;
     bool showPlayers = true;
     bool showSelfRange = true;
     bool showEntities = false;
