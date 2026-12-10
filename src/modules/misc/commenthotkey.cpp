@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <new>
 #include <string>
@@ -122,12 +123,61 @@ std::string stripFormatting(std::string value) {
     return result;
 }
 
+// Reads a libc++ std::string out of a game object without trusting it: the
+// header is validated first, so an offset that changed between builds returns
+// nothing instead of copying an arbitrary pointer.
+bool readInlineString(const void* address, std::string& out) {
+    unsigned char raw[24];
+    std::memcpy(raw, address, sizeof(raw));
+
+    const char* data = nullptr;
+    std::size_t size = 0;
+    if ((raw[16] & 1u) != 0) {
+        std::uint64_t pointer = 0;
+        std::uint64_t length = 0;
+        std::memcpy(&pointer, raw, sizeof(pointer));
+        std::memcpy(&length, raw + 8, sizeof(length));
+        if (pointer == 0 || length == 0 || length > 64) return false;
+        data = reinterpret_cast<const char*>(pointer);
+        size = static_cast<std::size_t>(length);
+    } else {
+        size = static_cast<std::size_t>(raw[0] >> 1);
+        if (size == 0 || size > 22) return false;
+        data = reinterpret_cast<const char*>(raw + 1);
+    }
+
+    for (std::size_t i = 0; i < size; ++i) {
+        if (static_cast<unsigned char>(data[i]) < 0x20u) return false;
+    }
+    out.assign(data, size);
+    return true;
+}
+
 // The vanilla chat packet carries the sender's name; some servers validate it
 // (or use it for their chat format) and drop clients that send an empty one.
 std::string playerName(void* player) {
-    if (!g_getNameTag || !player) return {};
-    std::string name = stripFormatting(g_getNameTag(player));
+    if (!player) return {};
+
+    // The name tag is the display name; it is empty for some local players.
+    std::string name;
+    if (g_getNameTag) name = stripFormatting(g_getNameTag(player));
+    const char* source = name.empty() ? "" : "name tag";
+
+    // Fall back to the player's own name field, used for the chat author.
+    if (name.empty()) {
+        std::string stored;
+        const void* field = reinterpret_cast<const void*>(
+            reinterpret_cast<std::uintptr_t>(player) +
+            bettertools::sdk::offsets::Player::mName);
+        if (readInlineString(field, stored)) {
+            name = stripFormatting(std::move(stored));
+            if (!name.empty()) source = "player name field";
+        }
+    }
+
     if (name.size() > 64) name.resize(64);
+    logger().debug("CommentHotkey: author='{}' from {}", name,
+                   source[0] ? source : "nowhere");
     return name;
 }
 
@@ -488,20 +538,46 @@ namespace {
 constexpr int kTextPacketId = 9;
 constexpr int kChatPacketId = 361;
 
-// Splits "1.26.70" (or "v1.26.70.03") into its first three numeric groups.
+// The game reports its version in several shapes: "1.26.70", "v26.70",
+// "1.26.70.3". Only the first numeric groups are meaningful, and a build that
+// reports "26.70" means 1.26.70, so a leading group of 10 or more is read as
+// the minor version.
 bool parseVersion(const std::string& version, int (&parts)[3]) {
+    int groups[4] = {0, 0, 0, 0};
+    int count = 0;
     std::size_t i = 0;
-    for (int part = 0; part < 3; ++part) {
-        while (i < version.size() && (version[i] < '0' || version[i] > '9')) ++i;
-        if (i >= version.size()) return false;
+    while (i < version.size() && count < 4) {
+        if (version[i] < '0' || version[i] > '9') {
+            ++i;
+            continue;
+        }
         int value = 0;
         while (i < version.size() && version[i] >= '0' && version[i] <= '9') {
             value = value * 10 + (version[i] - '0');
             ++i;
         }
-        parts[part] = value;
+        groups[count++] = value;
     }
-    return true;
+
+    if (count >= 2 && groups[0] >= 10) {
+        parts[0] = 1;
+        parts[1] = groups[0];
+        parts[2] = groups[1];
+        return true;
+    }
+    if (count >= 3) {
+        parts[0] = groups[0];
+        parts[1] = groups[1];
+        parts[2] = groups[2];
+        return true;
+    }
+    if (count == 2) {
+        parts[0] = 1;
+        parts[1] = groups[0];
+        parts[2] = groups[1];
+        return true;
+    }
+    return false;
 }
 
 bool versionAtLeast(int major, int minor, int patch) {
@@ -517,19 +593,10 @@ bool versionAtLeast(int major, int minor, int patch) {
 // because a wrong guess would otherwise be written straight into the packet.
 namespace ChatOffsets = bettertools::sdk::offsets::ChatPacketPayload;
 
-bool isDefaultString(const unsigned char* bytes) {
-    for (std::size_t i = 0; i < ChatOffsets::OnlineStringSize; ++i) {
-        if (bytes[i] != 0) return false;
-    }
-    return true;
-}
-
-bool isZeroed(const unsigned char* bytes, std::size_t size) {
-    for (std::size_t i = 0; i < size; ++i) {
-        if (bytes[i] != 0) return false;
-    }
-    return true;
-}
+// A default-constructed libc++ std::string is a short string whose size byte
+// is zero. Only that byte is initialized, so it is the only reliable check for
+// "the factory left this field empty".
+bool isEmptyString(const unsigned char* bytes) { return bytes[0] == 0; }
 
 // Fills an unsigned ChatPacket. Returns false (and leaves the packet untouched)
 // when the memory does not look like a freshly created ChatPacket, so a build
@@ -546,14 +613,10 @@ bool fillChatPacket(void* packet, const std::string& author, const std::string& 
         ChatOffsets::SignedChat::mSignature};
 
     for (std::size_t offset : fields) {
-        if (!isDefaultString(base + offset)) {
+        if (!isEmptyString(base + offset)) {
             logger().warn("CommentHotkey: ChatPacket layout differs at 0x{:X}", offset);
             return false;
         }
-    }
-    if (!isZeroed(base + ChatOffsets::mRoomId, ChatOffsets::mRoomIdSize)) {
-        logger().warn("CommentHotkey: ChatPacket room id not empty");
-        return false;
     }
 
     // The signing fields (key id, message id, redacted text, signature) stay

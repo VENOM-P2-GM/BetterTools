@@ -77,6 +77,15 @@ inline constexpr std::size_t FieldCount = 7;
 inline constexpr std::size_t mRoomId = 0xA8;      // optional<std::string>
 inline constexpr std::size_t mRoomIdSize = 0x20;  // libc++ optional<std::string>
 inline constexpr std::size_t mFormatting = 0xC8;  // optional<ChatFormatting>
+
+static_assert(SignedChat::mSenderId == SignedChat::mKeyId + OnlineStringSize);
+static_assert(SignedChat::mMessageId == SignedChat::mSenderId + OnlineStringSize);
+static_assert(SignedChat::mScanText == SignedChat::mMessageId + OnlineStringSize);
+static_assert(SignedChat::mRedactedText == SignedChat::mScanText + OnlineStringSize);
+static_assert(SignedChat::mAuthorName == SignedChat::mRedactedText + OnlineStringSize);
+static_assert(SignedChat::mSignature == SignedChat::mAuthorName + OnlineStringSize);
+static_assert(mRoomId == SignedChat::mSignature + OnlineStringSize);
+static_assert(mFormatting == mRoomId + mRoomIdSize);
 }
 
 namespace CommandRequestPacketPayload {
