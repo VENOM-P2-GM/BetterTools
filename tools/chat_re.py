@@ -24,9 +24,12 @@ import struct
 import subprocess
 import sys
 
-VERSION = "v3"
-SO_PATH = os.environ.get("SO_PATH", "/content/drive/MyDrive/libminecraftpe.so")
-REPORT_PATH = os.environ.get("REPORT_PATH", "/content/drive/MyDrive/chat_re_report3.txt")
+VERSION = "v4"
+DRIVE_ROOT = os.environ.get("DRIVE_ROOT", "/content/drive")
+SO_PATH = os.environ.get("SO_PATH", "")
+REPORT_PATH = os.environ.get("REPORT_PATH",
+                             os.path.join(DRIVE_ROOT, "MyDrive", "chat_re_report4.txt"))
+MIN_SO_BYTES = 50 * 1024 * 1024
 
 try:
     import numpy as np
@@ -261,10 +264,13 @@ class Tee:
     def __init__(self, path):
         self.path = path
         self.file = None
-        try:
-            self.file = open(path, "w", encoding="utf-8")
-        except OSError:
-            pass
+        for candidate in (path, "/content/chat_re_report.txt", "/tmp/chat_re_report.txt"):
+            try:
+                self.file = open(candidate, "w", encoding="utf-8")
+                self.path = candidate
+                break
+            except OSError:
+                continue
         self.out = sys.stdout
 
     def write(self, text):
@@ -286,19 +292,64 @@ def report(title):
     print("=" * 72)
 
 
+def find_so():
+    """Drive mounts My Drive and shared drives under different folders."""
+    tried = []
+
+    def usable(path):
+        return os.path.isfile(path) and os.path.getsize(path) >= MIN_SO_BYTES
+
+    if SO_PATH:
+        tried.append(SO_PATH)
+        if usable(SO_PATH):
+            return SO_PATH
+
+    import glob
+    bases = [os.path.join(DRIVE_ROOT, part)
+             for part in ("MyDrive", "Shareddrives", "Shared drives", "Team Drives")]
+    for base in bases:
+        path = os.path.join(base, "libminecraftpe.so")
+        tried.append(path)
+        if usable(path):
+            return path
+    for base in bases:
+        if not os.path.isdir(base):
+            continue
+        for pattern in ("libminecraftpe*.so", "*/libminecraftpe*.so",
+                        "*/*/libminecraftpe*.so", "*/*/*/libminecraftpe*.so"):
+            for path in sorted(glob.glob(os.path.join(base, pattern))):
+                tried.append(path)
+                if usable(path):
+                    return path
+
+    print("could not find a libminecraftpe*.so of at least %d bytes. Tried:" % MIN_SO_BYTES)
+    for path in tried:
+        print("   ", path)
+    if os.path.isdir(DRIVE_ROOT):
+        print("top level of %s:" % DRIVE_ROOT)
+        for entry in sorted(os.listdir(DRIVE_ROOT))[:10]:
+            print("   ", os.path.join(DRIVE_ROOT, entry))
+    return None
+
+
 def run():
-    global BLOB, SECTIONS, ORDER
-    print("chat_re %s" % VERSION, flush=True)
-    print("exists(%s) = %s" % (SO_PATH, os.path.exists(SO_PATH)), flush=True)
-    if not os.path.exists(SO_PATH):
-        print("missing file:", SO_PATH)
+    global BLOB, SECTIONS, ORDER, SO_PATH
+    global_stdout = sys.stdout
+    report = Tee(REPORT_PATH)
+    sys.stdout = report
+    print("chat_re %s" % VERSION)
+    print("report file: %s" % report.path)
+    print("drive root %s" % DRIVE_ROOT)
+
+    SO_PATH = find_so()
+    print("input file : %s" % SO_PATH)
+    if not SO_PATH:
+        print("aborting: no library found")
         return
 
     import time
     t0 = time.time()
     SECTIONS, ORDER = read_sections(SO_PATH)
-    sys.stdout = Tee(REPORT_PATH)
-    print("report also written to", REPORT_PATH)
     print("sections parsed in %.1fs" % (time.time() - t0))
 
     print("file :", SO_PATH, "(%d bytes)" % os.path.getsize(SO_PATH))
