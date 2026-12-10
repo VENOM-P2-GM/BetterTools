@@ -1,14 +1,20 @@
 #include "hitbox.hpp"
+#include "HitboxGeometry.hpp"
+#include "core/GameHooks.hpp"
 #include <bettertools/memory/Signatures.hpp>
 #include "core/WorldRenderPass.hpp"
 #include "core/RenderState.hpp"
 #include "sdk/world/NearbyActors.hpp"
 #include <bettertools/sdk/Memory.hpp>
-#include <bettertools/events/EventBus.hpp>
+#include <bettertools/sdk/client/ClientInstance.hpp>
+
 #include <bettertools/sdk/Offsets.hpp>
 #include <cmath>
 #include <string>
 #include <array>
+#include <chrono>
+#include <cstdio>
+#include <unordered_map>
 
 typedef void (*Tessellator_begin_t)(void* tessellator, void* debugCallback, int primitiveMode, int vertexCount, int noIndices);
 typedef void (*Tessellator_color_t)(void* tessellator, float r, float g, float b, float a);
@@ -30,23 +36,14 @@ static Actor_isInvisible_t                s_actorIsInvisible = nullptr;
 
 
 
-static bettertools::sdk::Vec3 g_playerPos = {0.f, 0.f, 0.f};
-static void* g_localPlayerPtr = nullptr;
-static constexpr int kMobActorType = 0x100;
-
-struct AABB {
-    bettertools::sdk::Vec3 min;
-    bettertools::sdk::Vec3 max;
-};
-
-static void s_hitboxTickCallback(void* _this) {
-    if (!g_hitboxMod || !g_hitboxMod->enabled) return;
-    g_localPlayerPtr = _this;
-    uintptr_t svc = *(uintptr_t*)((uintptr_t)_this + bettertools::sdk::offsets::Actor::mStateVectorComponent);
-    if (svc != 0) {
-        g_playerPos = *(bettertools::sdk::Vec3*)svc;
-    }
-}
+namespace geometry = bettertools::hitbox;
+using AABB = geometry::Box;
+using Getter = void* (*)(void*);
+static Getter s_getLocalPlayer = nullptr;
+static Getter s_getHitResult = nullptr;
+static bool (*s_isSolid)(void*, const bettertools::sdk::BlockPos&) = nullptr;
+static constexpr int kAllActorTypes = 1;
+static constexpr std::size_t kPickedActorOffset = 56; // Used for pointer comparison only.
 
 static bool getActorAABB(void* actor, AABB& aabb) {
     if (!actor) return false;
@@ -87,7 +84,10 @@ static bool hasCategory(void* actor, uint32_t categoryBit) {
 
 static void renderWorldOverlay(void* _this, void* screenContext) {
     if (!g_hitboxMod || !g_hitboxMod->enabled) return;
-    if (!g_localPlayerPtr) return;
+    auto* client = static_cast<bettertools::sdk::ClientInstance*>(bettertools::core::gamehooks::clientInstance());
+    if (!_this || !client || client->levelRenderer() != _this || !s_getLocalPlayer) return;
+    auto* localPlayer = s_getLocalPlayer(client);
+    if (!localPlayer) return;
     if (!s_tessBegin || !s_tessColor || !s_tessVertex || !s_renderMesh) return;
     if (!screenContext || (uintptr_t)screenContext < 0x1000) return;
 
@@ -118,25 +118,35 @@ static void renderWorldOverlay(void* _this, void* screenContext) {
     std::array<Line, 512> lines;
     std::size_t lineCount = 0;
 
+    const Vec3 camera{camX, camY, camZ};
     const auto drawLines = [&] {
         if (!lineCount) return;
-        s_tessBegin(tessellator, nullptr, 4, static_cast<int>(lineCount * 2), 0);
-        std::uint32_t previousColor = 0;
-        for (std::size_t index = 0; index < lineCount; ++index) {
-            const auto& [first, second, color] = lines[index];
-            if (index == 0 || color != previousColor) {
-                const float r = ((color >> 16) & 0xFF) / 255.0f;
-                const float g = ((color >> 8) & 0xFF) / 255.0f;
-                const float b = (color & 0xFF) / 255.0f;
-                const float a = ((color >> 24) & 0xFF) / 255.0f;
-                s_tessColor(tessellator, r, g, b, a);
-                previousColor = color;
+        const auto drawPass = [&](bool thick) {
+            s_tessBegin(tessellator, nullptr, thick ? 1 : 4,
+                        static_cast<int>(lineCount * (thick ? 6 : 2)), 0);
+            std::uint32_t previousColor = 0;
+            const auto emit = [&](Vec3 point) {
+                s_tessVertex(tessellator, point.x - camX, point.y - camY, point.z - camZ);
+            };
+            for (std::size_t index = 0; index < lineCount; ++index) {
+                const auto& [first, second, color] = lines[index];
+                if (index == 0 || color != previousColor) {
+                    s_tessColor(tessellator, ((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f,
+                                (color & 255) / 255.0f, ((color >> 24) & 255) / 255.0f);
+                    previousColor = color;
+                }
+                if (thick) {
+                    for (Vec3 point : geometry::ribbon(first, second, camera, g_hitboxMod->lineThickness * 0.005f)) emit(point);
+                } else {
+                    emit(first);
+                    emit(second);
+                }
             }
-            s_tessVertex(tessellator, first.x - camX, first.y - camY, first.z - camZ);
-            s_tessVertex(tessellator, second.x - camX, second.y - camY, second.z - camZ);
-        }
-        alignas(8) char meshData[bettertools::sdk::offsets::OverlayMesh::RenderMeshDataSize]{};
-        s_renderMesh(screenContext, tessellator, matInner, meshData);
+            alignas(8) char meshData[bettertools::sdk::offsets::OverlayMesh::RenderMeshDataSize]{};
+            s_renderMesh(screenContext, tessellator, matInner, meshData);
+        };
+        if (g_hitboxMod->lineThickness > 1.0f) drawPass(true);
+        drawPass(false);
         lineCount = 0;
     };
 
@@ -156,17 +166,55 @@ static void renderWorldOverlay(void* _this, void* screenContext) {
         addLine(d, a, color);
     };
 
-    const auto localPos = g_playerPos;
-    const float dx = camX - localPos.x;
-    const float dy = camY - (localPos.y + 1.62f);
-    const float dz = camZ - localPos.z;
-    const bool isThirdPerson = (dx * dx + dy * dy + dz * dz) > 0.05f;
+    using bettertools::sdk::field;
+    namespace offsets = bettertools::sdk::offsets;
+    auto* level = field<void*>(localPlayer, offsets::Actor::mLevel);
+    auto* region = s_isSolid ? client->region() : nullptr;
+    AABB localBox{};
+    const bool isThirdPerson = getActorAABB(localPlayer, localBox) &&
+        (camera.x < localBox.min.x - 0.4f || camera.x > localBox.max.x + 0.4f ||
+         camera.z < localBox.min.z - 0.4f || camera.z > localBox.max.z + 0.4f ||
+         camera.y < localBox.min.y - 0.5f || camera.y > localBox.max.y + 0.8f);
 
-    const auto renderActor = [&](void* actor) {
+    void* selected = nullptr;
+    if (g_hitboxMod->hitboxIndicator && s_getHitResult && level) {
+        const void* hit = s_getHitResult(level);
+        if (hit && field<int>(hit, offsets::HitResult::mType) == 1) {
+            selected = field<void*>(hit, kPickedActorOffset);
+        }
+    }
+
+    struct History { geometry::Sample sample; double seen = 0; };
+    static std::unordered_map<void*, History> history;
+    static void* previousLevel = nullptr;
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (previousLevel != level || !g_hitboxMod->smoothBoxes) history.clear();
+    previousLevel = level;
+    std::erase_if(history, [&](const auto& entry) { return now - entry.second.seen > 0.25; });
+
+    const auto renderActor = [&](void* actor, std::uint32_t boxColor, bool isItem) {
         AABB aabb;
         if (!getActorAABB(actor, aabb)) return;
+        if (g_hitboxMod->smoothBoxes) {
+            auto& entry = history[actor];
+            entry.seen = now;
+            aabb = entry.sample.update(aabb, now);
+        }
         const auto [min, max] = aabb;
-        const auto boxColor = g_hitboxMod->hitboxColor;
+        if (region && actor != localPlayer) {
+            const auto center = geometry::scale(geometry::add(min, max), 0.5f);
+            const auto blocked = [&](Vec3 point) {
+                return geometry::occluded(camera, point, [&](const auto& pos) {
+                    return s_isSolid(region, pos);
+                });
+            };
+            const float inset = (max.y - min.y) * 0.15f;
+            if (blocked(center) && blocked({center.x, max.y - inset, center.z}) &&
+                blocked({center.x, min.y + inset, center.z})) return;
+        }
+        if (g_hitboxMod->hitboxIndicator && !isItem && actor != localPlayer) {
+            boxColor = actor == selected ? g_hitboxMod->indicatorActiveColor : g_hitboxMod->indicatorDefaultColor;
+        }
 
         addRectangle(min, max, min.y, boxColor);
         addRectangle(min, max, max.y, boxColor);
@@ -175,6 +223,7 @@ static void renderWorldOverlay(void* _this, void* screenContext) {
         addLine({max.x, min.y, max.z}, {max.x, max.y, max.z}, boxColor);
         addLine({min.x, min.y, max.z}, {min.x, max.y, max.z}, boxColor);
 
+        if (isItem) return;
         const float eyeHeight = min.y + (max.y - min.y) * 0.85f;
         if (g_hitboxMod->showEyeLine) addRectangle(min, max, eyeHeight, g_hitboxMod->eyeLineColor);
         if (g_hitboxMod->showLookLine) {
@@ -194,19 +243,19 @@ static void renderWorldOverlay(void* _this, void* screenContext) {
         }
     };
 
-    if (g_hitboxMod->showSelf && isThirdPerson) renderActor(g_localPlayerPtr);
+    if (g_hitboxMod->showSelf && isThirdPerson) renderActor(localPlayer, g_hitboxMod->hitboxColor, false);
 
-    if (g_hitboxMod->showPlayers || g_hitboxMod->showEntities) {
+    if (g_hitboxMod->showPlayers || g_hitboxMod->showEntities || g_hitboxMod->showItems) {
         const bettertools::sdk::NearbyActors nearby{
-            static_cast<bettertools::sdk::Actor*>(g_localPlayerPtr), {30.0f, 30.0f, 30.0f}, kMobActorType};
+            static_cast<bettertools::sdk::Actor*>(localPlayer), {128.0f, 128.0f, 128.0f}, kAllActorTypes};
         for (const auto& entry : nearby.entries()) {
             auto* actor = entry.actor;
-            if (!actor || actor == g_localPlayerPtr) continue;
+            if (!actor || actor == localPlayer) continue;
             const bool isPlayer = s_actorIsPlayer && s_actorIsPlayer(actor);
-            if (isPlayer && !g_hitboxMod->showPlayers) continue;
-            if (!isPlayer && (!g_hitboxMod->showEntities || !hasCategory(actor, 2))) continue;
+            const bool isItem = !isPlayer && !hasCategory(actor, 2);
+            if (isPlayer ? !g_hitboxMod->showPlayers : isItem ? !g_hitboxMod->showItems : !g_hitboxMod->showEntities) continue;
             if (s_actorIsInvisible && s_actorIsInvisible(actor)) continue;
-            renderActor(actor);
+            renderActor(actor, isItem ? g_hitboxMod->itemColor : g_hitboxMod->hitboxColor, isItem);
         }
     }
 
@@ -249,7 +298,11 @@ void HitboxModule::onInit() {
 
     bettertools::sdk::NearbyActors::initialize();
 
-    bettertools::events::bus().subscribe<bettertools::events::LocalPlayerTickEvent>([](auto& event) { s_hitboxTickCallback(event.player); });
+    using bettertools::memory::SignatureId;
+    using bettertools::memory::resolve;
+    s_getLocalPlayer = reinterpret_cast<Getter>(resolve(SignatureId::ClientInstanceGetLocalPlayer));
+    s_getHitResult = reinterpret_cast<Getter>(resolve(SignatureId::LevelGetHitResult));
+    s_isSolid = reinterpret_cast<decltype(s_isSolid)>(resolve(SignatureId::BlockSourceIsSolidBlockingBlock));
 }
 
 void HitboxModule::onEnable() {
@@ -261,6 +314,11 @@ void HitboxModule::onDisable() {
 
 void HitboxModule::loadConfig(const nlohmann::json& j) {
     Module::loadConfig(j);
+    showItems = j.value("showItems", showItems);
+    smoothBoxes = j.value("smoothBoxes", smoothBoxes);
+    hitboxIndicator = j.value("hitboxIndicator", hitboxIndicator);
+    const float thickness = j.value("lineThickness", lineThickness);
+    if (std::isfinite(thickness)) lineThickness = std::clamp(thickness, 1.0f, 20.0f);
     showEntities = j.value("showEntities", showEntities);
     showPlayers = j.value("showPlayers", showPlayers);
     showSelf = j.value("showSelf", showSelf);
@@ -272,11 +330,20 @@ void HitboxModule::loadConfig(const nlohmann::json& j) {
         if (j.contains(key)) {
             std::string hexStr = j[key].get<std::string>();
             if (!hexStr.empty() && hexStr[0] == '#') {
-                try { outColor = std::stoul(hexStr.substr(1), nullptr, 16); } catch (...) {}
+                try {
+                    std::size_t consumed = 0;
+                    const auto parsed = std::stoul(hexStr.substr(1), &consumed, 16);
+                    if (consumed == hexStr.size() - 1 && (consumed == 6 || consumed == 8)) {
+                        outColor = static_cast<std::uint32_t>(parsed) | (consumed == 6 ? 0xFF000000u : 0u);
+                    }
+                } catch (...) {}
             }
         }
     };
 
+    parseColor("itemColor", itemColor);
+    parseColor("indicatorActiveColor", indicatorActiveColor);
+    parseColor("indicatorDefaultColor", indicatorDefaultColor);
     parseColor("hitboxColor", hitboxColor);
     parseColor("eyeLineColor", eyeLineColor);
     parseColor("lookLineColor", lookLineColor);
@@ -284,6 +351,18 @@ void HitboxModule::loadConfig(const nlohmann::json& j) {
 
 void HitboxModule::saveConfig(nlohmann::json& j) {
     Module::saveConfig(j);
+    j["showItems"] = showItems;
+    j["smoothBoxes"] = smoothBoxes;
+    j["hitboxIndicator"] = hitboxIndicator;
+    j["lineThickness"] = lineThickness;
+    const auto saveColor = [&](const char* key, std::uint32_t value) {
+        char hex[12];
+        std::snprintf(hex, sizeof(hex), "#%08X", value);
+        j[key] = hex;
+    };
+    saveColor("itemColor", itemColor);
+    saveColor("indicatorActiveColor", indicatorActiveColor);
+    saveColor("indicatorDefaultColor", indicatorDefaultColor);
     j["showEntities"] = showEntities;
     j["showPlayers"] = showPlayers;
     j["showSelf"] = showSelf;

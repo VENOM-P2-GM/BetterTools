@@ -3,6 +3,7 @@
 #include "../Module.hpp"
 #include <bettertools/sdk/Types.hpp>
 #include <string>
+#include <cstdint>
 
 class HitboxModule : public Module {
 public:
@@ -17,6 +18,13 @@ public:
 
     
     bool showEntities = true;
+    bool showItems = true;
+    bool smoothBoxes = true;
+    bool hitboxIndicator = false;
+    float lineThickness = 1.0f;
+    std::uint32_t itemColor = 0xFFFFFFFF;
+    std::uint32_t indicatorActiveColor = 0xFFFF5555;
+    std::uint32_t indicatorDefaultColor = 0xFFFFFFFF;
     bool showPlayers = true;
     bool showSelf = true;
     bool showEyeLine = true;
