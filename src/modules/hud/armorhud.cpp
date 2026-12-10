@@ -370,11 +370,16 @@ void ArmorHudModule::onMenuRegistered() {
     for (const auto& slot : slots) equipment.options.push_back({slot.key, slot.title, {}, slot.key});
     schema.node(std::move(equipment));
 
-    section("item_sizes", "Item Sizes", "equipment");
-    for (const auto& slot : slots) {
-        const std::string key = std::string(slot.key) + "Size";
-        slider(key.c_str(), std::string(slot.title) + " Size", "equipment", "item_sizes", "8", "100", slot.key);
-    }
+    section("item_size", "Group Size", "equipment");
+    auto itemSize = node("m_slotSize", "All Items Size", "equipment", ConfigControlTypeV2::SliderFloat);
+    itemSize.section = "item_size";
+    itemSize.minValue = "8";
+    itemSize.maxValue = "100";
+    itemSize.defaultValue = "32";
+    itemSize.step = "1";
+    itemSize.unit = " px";
+    itemSize.description = "Resizes every ArmorHUD item together.";
+    schema.node(std::move(itemSize));
     section("appearance", "Appearance", "equipment");
     auto hotbarBackground = node("m_hotbarBackground", "Hotbar Background", "equipment", ConfigControlTypeV2::Toggle);
     hotbarBackground.section = "appearance";
@@ -428,7 +433,7 @@ void ArmorHudModule::onMenuRegistered() {
 
     auto help = node("editor_help", "Move ArmorHUD As One Piece", "editor", ConfigControlTypeV2::Info);
     help.key.clear();
-    help.description = "Default layout matches the compact vertical ArmorHUD: five slots in one column, with durability values beside armor pieces (about 120x176 HUD units). Drag the group in the HUD Editor to move it as one piece.";
+    help.description = "Default layout matches the compact vertical ArmorHUD: five slots in one column, with durability values beside armor pieces (about 120x176 HUD units). Use All Items Size to resize every slot together, and drag the group to move it as one piece.";
     schema.node(std::move(help));
     section("snapping", "Snapping", "editor");
     auto snapping = node("snap_targets", "Snap To", "editor", ConfigControlTypeV2::ToggleGroup);
@@ -450,14 +455,56 @@ void ArmorHudModule::onMenuRegistered() {
 
 bool ArmorHudModule::onMenuConfigChanged(std::string_view key, std::string_view value) {
     const bool isX = key == HudGroupPositionKeyX;
-    if (!isX && key != HudGroupPositionKeyY) return false;
+    const bool isGroupPosition = isX || key == HudGroupPositionKeyY;
+    const bool isGroupSize = key == "m_slotSize";
+    if (!isGroupPosition && !isGroupSize) return false;
 
     std::string text(value);
     char* end = nullptr;
     const float requested = std::strtof(text.c_str(), &end);
-    if (end == text.c_str() || *end != '\0' || !std::isfinite(requested)) return true;
+    if (end == text.c_str() || !std::isfinite(requested)) return true;
 
     std::lock_guard lock(m_configMutex);
+    if (isGroupSize) {
+        const float newSize = std::clamp(requested, 8.0f, 100.0f);
+        const float scale = newSize / std::max(1.0f, m_slotSize);
+        const std::array<bool, SlotCount> enabled{m_helmet, m_chestplate, m_leggings, m_boots, m_offhand, m_mainhand};
+        const std::array<float*, SlotCount> xPositions{
+            &hudHelmetPosX, &hudChestplatePosX, &hudLeggingsPosX, &hudBootsPosX, &hudOffhandPosX, &hudMainhandPosX};
+        const std::array<float*, SlotCount> yPositions{
+            &hudHelmetPosY, &hudChestplatePosY, &hudLeggingsPosY, &hudBootsPosY, &hudOffhandPosY, &hudMainhandPosY};
+
+        auto scalePositions = [&](const std::array<float*, SlotCount>& positions) {
+            float anchor = std::numeric_limits<float>::max();
+            float scaledMin = std::numeric_limits<float>::max();
+            float scaledMax = std::numeric_limits<float>::lowest();
+            std::array<float, SlotCount> scaled{};
+            for (std::size_t i = 0; i < SlotCount; ++i) {
+                if (enabled[i]) anchor = std::min(anchor, *positions[i]);
+            }
+            if (anchor == std::numeric_limits<float>::max()) {
+                for (float* position : positions) anchor = std::min(anchor, *position);
+            }
+            for (std::size_t i = 0; i < SlotCount; ++i) {
+                scaled[i] = anchor + (*positions[i] - anchor) * scale;
+                scaledMin = std::min(scaledMin, scaled[i]);
+                scaledMax = std::max(scaledMax, scaled[i]);
+            }
+            float shift = 0.0f;
+            if (scaledMin < 0.0f) shift = -scaledMin;
+            if (scaledMax + shift > 4000.0f) shift += 4000.0f - (scaledMax + shift);
+            for (std::size_t i = 0; i < SlotCount; ++i) {
+                *positions[i] = std::clamp(scaled[i] + shift, 0.0f, 4000.0f);
+            }
+        };
+
+        if (std::abs(newSize - m_slotSize) > 0.001f) {
+            scalePositions(xPositions);
+            scalePositions(yPositions);
+            m_slotSize = newSize;
+        }
+        return true;
+    }
     std::array<float*, SlotCount> positions = isX
         ? std::array<float*, SlotCount>{&hudHelmetPosX, &hudChestplatePosX, &hudLeggingsPosX, &hudBootsPosX, &hudOffhandPosX, &hudMainhandPosX}
         : std::array<float*, SlotCount>{&hudHelmetPosY, &hudChestplatePosY, &hudLeggingsPosY, &hudBootsPosY, &hudOffhandPosY, &hudMainhandPosY};
@@ -489,12 +536,12 @@ ArmorHudModule::ConfigSnapshot ArmorHudModule::snapshotConfig() const {
     std::lock_guard lock(m_configMutex);
     return {
         std::array<SlotConfig, SlotCount>{
-            SlotConfig{m_helmet, m_helmetDurability, hudHelmetPosX, hudHelmetPosY, m_helmetSize},
-            SlotConfig{m_chestplate, m_chestplateDurability, hudChestplatePosX, hudChestplatePosY, m_chestplateSize},
-            SlotConfig{m_leggings, m_leggingsDurability, hudLeggingsPosX, hudLeggingsPosY, m_leggingsSize},
-            SlotConfig{m_boots, m_bootsDurability, hudBootsPosX, hudBootsPosY, m_bootsSize},
-            SlotConfig{m_offhand, m_offhandDurability, hudOffhandPosX, hudOffhandPosY, m_offhandSize},
-            SlotConfig{m_mainhand, m_mainhandDurability, hudMainhandPosX, hudMainhandPosY, m_mainhandSize}
+            SlotConfig{m_helmet, m_helmetDurability, hudHelmetPosX, hudHelmetPosY, m_slotSize},
+            SlotConfig{m_chestplate, m_chestplateDurability, hudChestplatePosX, hudChestplatePosY, m_slotSize},
+            SlotConfig{m_leggings, m_leggingsDurability, hudLeggingsPosX, hudLeggingsPosY, m_slotSize},
+            SlotConfig{m_boots, m_bootsDurability, hudBootsPosX, hudBootsPosY, m_slotSize},
+            SlotConfig{m_offhand, m_offhandDurability, hudOffhandPosX, hudOffhandPosY, m_slotSize},
+            SlotConfig{m_mainhand, m_mainhandDurability, hudMainhandPosX, hudMainhandPosY, m_slotSize}
         },
         m_hotbarBackground,
         m_showDamage,
@@ -852,41 +899,59 @@ void ArmorHudModule::loadConfig(const nlohmann::json& j) {
                                    "m_bootsDurability", "m_offhandDurability", "m_mainhandDurability"}, false) &&
              booleanSettingsMatch({"m_helmet", "m_chestplate", "m_leggings", "m_boots", "m_offhand", "m_mainhand"}, true));
 
+    if (j.contains("m_slotSize")) {
+        try {
+            m_slotSize = std::clamp(j["m_slotSize"].get<float>(), 8.0f, 100.0f);
+        } catch (...) {
+        }
+    } else {
+        static constexpr const char* legacySizeKeys[] = {
+            "m_helmetSize", "m_chestplateSize", "m_leggingsSize", "m_bootsSize", "m_offhandSize", "m_mainhandSize"
+        };
+        float totalSize = 0.0f;
+        std::size_t sizeCount = 0;
+        for (const char* key : legacySizeKeys) {
+            if (!j.contains(key)) continue;
+            try {
+                const float size = j[key].get<float>();
+                if (!std::isfinite(size)) continue;
+                totalSize += std::clamp(size, 8.0f, 100.0f);
+                ++sizeCount;
+            } catch (...) {
+            }
+        }
+        if (sizeCount > 0) m_slotSize = totalSize / static_cast<float>(sizeCount);
+    }
+
     if (j.contains("m_helmet")) m_helmet = j["m_helmet"].get<bool>();
     if (j.contains("m_helmetDurability")) m_helmetDurability = j["m_helmetDurability"].get<bool>();
     if (j.contains("hudHelmetPosX")) hudHelmetPosX = std::clamp(j["hudHelmetPosX"].get<float>(), 0.0f, 4000.0f);
     if (j.contains("hudHelmetPosY")) hudHelmetPosY = std::clamp(j["hudHelmetPosY"].get<float>(), 0.0f, 4000.0f);
-    if (j.contains("m_helmetSize")) m_helmetSize = std::clamp(j["m_helmetSize"].get<float>(), 8.0f, 100.0f);
 
     if (j.contains("m_chestplate")) m_chestplate = j["m_chestplate"].get<bool>();
     if (j.contains("m_chestplateDurability")) m_chestplateDurability = j["m_chestplateDurability"].get<bool>();
     if (j.contains("hudChestplatePosX")) hudChestplatePosX = std::clamp(j["hudChestplatePosX"].get<float>(), 0.0f, 4000.0f);
     if (j.contains("hudChestplatePosY")) hudChestplatePosY = std::clamp(j["hudChestplatePosY"].get<float>(), 0.0f, 4000.0f);
-    if (j.contains("m_chestplateSize")) m_chestplateSize = std::clamp(j["m_chestplateSize"].get<float>(), 8.0f, 100.0f);
 
     if (j.contains("m_leggings")) m_leggings = j["m_leggings"].get<bool>();
     if (j.contains("m_leggingsDurability")) m_leggingsDurability = j["m_leggingsDurability"].get<bool>();
     if (j.contains("hudLeggingsPosX")) hudLeggingsPosX = std::clamp(j["hudLeggingsPosX"].get<float>(), 0.0f, 4000.0f);
     if (j.contains("hudLeggingsPosY")) hudLeggingsPosY = std::clamp(j["hudLeggingsPosY"].get<float>(), 0.0f, 4000.0f);
-    if (j.contains("m_leggingsSize")) m_leggingsSize = std::clamp(j["m_leggingsSize"].get<float>(), 8.0f, 100.0f);
 
     if (j.contains("m_boots")) m_boots = j["m_boots"].get<bool>();
     if (j.contains("m_bootsDurability")) m_bootsDurability = j["m_bootsDurability"].get<bool>();
     if (j.contains("hudBootsPosX")) hudBootsPosX = std::clamp(j["hudBootsPosX"].get<float>(), 0.0f, 4000.0f);
     if (j.contains("hudBootsPosY")) hudBootsPosY = std::clamp(j["hudBootsPosY"].get<float>(), 0.0f, 4000.0f);
-    if (j.contains("m_bootsSize")) m_bootsSize = std::clamp(j["m_bootsSize"].get<float>(), 8.0f, 100.0f);
 
     if (j.contains("m_offhand")) m_offhand = j["m_offhand"].get<bool>();
     if (j.contains("m_offhandDurability")) m_offhandDurability = j["m_offhandDurability"].get<bool>();
     if (j.contains("hudOffhandPosX")) hudOffhandPosX = std::clamp(j["hudOffhandPosX"].get<float>(), 0.0f, 4000.0f);
     if (j.contains("hudOffhandPosY")) hudOffhandPosY = std::clamp(j["hudOffhandPosY"].get<float>(), 0.0f, 4000.0f);
-    if (j.contains("m_offhandSize")) m_offhandSize = std::clamp(j["m_offhandSize"].get<float>(), 8.0f, 100.0f);
 
     if (j.contains("m_mainhand")) m_mainhand = j["m_mainhand"].get<bool>();
     if (j.contains("m_mainhandDurability")) m_mainhandDurability = j["m_mainhandDurability"].get<bool>();
     if (j.contains("hudMainhandPosX")) hudMainhandPosX = std::clamp(j["hudMainhandPosX"].get<float>(), 0.0f, 4000.0f);
     if (j.contains("hudMainhandPosY")) hudMainhandPosY = std::clamp(j["hudMainhandPosY"].get<float>(), 0.0f, 4000.0f);
-    if (j.contains("m_mainhandSize")) m_mainhandSize = std::clamp(j["m_mainhandSize"].get<float>(), 8.0f, 100.0f);
 
     if (j.contains("m_hotbarBackground")) m_hotbarBackground = j["m_hotbarBackground"].get<bool>();
     if (j.contains("m_showDamage")) m_showDamage = j["m_showDamage"].get<bool>();
@@ -921,8 +986,7 @@ void ArmorHudModule::loadConfig(const nlohmann::json& j) {
         hudBootsPosY = 188.0f;
         hudOffhandPosY = 224.0f;
         hudMainhandPosY = 260.0f;
-        m_helmetSize = m_chestplateSize = m_leggingsSize = 32.0f;
-        m_bootsSize = m_offhandSize = m_mainhandSize = 32.0f;
+        m_slotSize = 32.0f;
         m_mainhand = false;
         m_helmetDurability = m_chestplateDurability = m_leggingsDurability = m_bootsDurability = true;
         m_offhandDurability = m_mainhandDurability = false;
@@ -939,41 +1003,36 @@ void ArmorHudModule::saveConfig(nlohmann::json& j) {
     Module::saveConfig(j);
     std::lock_guard lock(m_configMutex);
 
+    j["m_slotSize"] = m_slotSize;
     j["m_helmet"] = m_helmet;
     j["m_helmetDurability"] = m_helmetDurability;
     j["hudHelmetPosX"] = hudHelmetPosX;
     j["hudHelmetPosY"] = hudHelmetPosY;
-    j["m_helmetSize"] = m_helmetSize;
 
     j["m_chestplate"] = m_chestplate;
     j["m_chestplateDurability"] = m_chestplateDurability;
     j["hudChestplatePosX"] = hudChestplatePosX;
     j["hudChestplatePosY"] = hudChestplatePosY;
-    j["m_chestplateSize"] = m_chestplateSize;
 
     j["m_leggings"] = m_leggings;
     j["m_leggingsDurability"] = m_leggingsDurability;
     j["hudLeggingsPosX"] = hudLeggingsPosX;
     j["hudLeggingsPosY"] = hudLeggingsPosY;
-    j["m_leggingsSize"] = m_leggingsSize;
 
     j["m_boots"] = m_boots;
     j["m_bootsDurability"] = m_bootsDurability;
     j["hudBootsPosX"] = hudBootsPosX;
     j["hudBootsPosY"] = hudBootsPosY;
-    j["m_bootsSize"] = m_bootsSize;
 
     j["m_offhand"] = m_offhand;
     j["m_offhandDurability"] = m_offhandDurability;
     j["hudOffhandPosX"] = hudOffhandPosX;
     j["hudOffhandPosY"] = hudOffhandPosY;
-    j["m_offhandSize"] = m_offhandSize;
 
     j["m_mainhand"] = m_mainhand;
     j["m_mainhandDurability"] = m_mainhandDurability;
     j["hudMainhandPosX"] = hudMainhandPosX;
     j["hudMainhandPosY"] = hudMainhandPosY;
-    j["m_mainhandSize"] = m_mainhandSize;
 
     j["m_hotbarBackground"] = m_hotbarBackground;
     j["m_showDamage"] = m_showDamage;

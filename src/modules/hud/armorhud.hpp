@@ -63,41 +63,37 @@ private:
     mutable std::mutex m_configMutex;
     std::array<SlotRuntime, 6> m_runtime;
 
+    float m_slotSize = 32.0f;
+
     bool m_helmet = true;
     bool m_helmetDurability = true;
     float hudHelmetPosX = 24.0f;
     float hudHelmetPosY = 80.0f;
-    float m_helmetSize = 32.0f;
 
     bool m_chestplate = true;
     bool m_chestplateDurability = true;
     float hudChestplatePosX = 24.0f;
     float hudChestplatePosY = 116.0f;
-    float m_chestplateSize = 32.0f;
 
     bool m_leggings = true;
     bool m_leggingsDurability = true;
     float hudLeggingsPosX = 24.0f;
     float hudLeggingsPosY = 152.0f;
-    float m_leggingsSize = 32.0f;
 
     bool m_boots = true;
     bool m_bootsDurability = true;
     float hudBootsPosX = 24.0f;
     float hudBootsPosY = 188.0f;
-    float m_bootsSize = 32.0f;
 
     bool m_offhand = true;
     bool m_offhandDurability = false;
     float hudOffhandPosX = 24.0f;
     float hudOffhandPosY = 224.0f;
-    float m_offhandSize = 32.0f;
 
     bool m_mainhand = false;
     bool m_mainhandDurability = false;
     float hudMainhandPosX = 24.0f;
     float hudMainhandPosY = 260.0f;
-    float m_mainhandSize = 32.0f;
 
     bool m_hotbarBackground = true;
     bool m_showDamage = false;
