@@ -54,12 +54,20 @@ inline constexpr std::size_t mEntriesEnd = 0x38;
 //
 // Offsets below are payload relative: the module addresses the body as
 // `packet + Packet::Size` and adds these.
+// 1.26.70 TextPacket body. The upstream table above (TextPacketPayload) is 8
+// bytes high for this binary: its author slot at payload +0x68 lays a 24-byte
+// string over the data pointer that the destructor frees, which aborted the app
+// with free(0x4d472032) ("2 GM", the tail of the author name). Read the packet
+// destructor instead: it frees the data pointers of three short strings at
+// payload +0x20 / +0x38 (reached through the flags at +0x18 / +0x30 in the
+// reversed libc++ layout, data at +0x10), then destroys the active body
+// alternative and resets an int32 at +0x98 to -1. So the body alternative sits
+// one string lower than upstream says, and the index is where upstream puts it.
 namespace TextPacketPayload12670 {
-inline constexpr std::size_t mAuthor = 0x00;   // std::string
-inline constexpr std::size_t mMessage = 0x18;  // std::string
-inline constexpr std::size_t mType = 0x30;     // uint32, 1 == Chat
-inline constexpr std::size_t mFiltered = 0x38; // std::string, left untouched
-inline constexpr std::size_t mIsLocalized = 0x50;  // bool, left untouched
+inline constexpr std::size_t mType = 0x58;          // uint8, 1 == Chat
+inline constexpr std::size_t mAuthor = 0x60;        // std::string
+inline constexpr std::size_t mMessage = 0x78;       // std::string
+inline constexpr std::size_t mVariantIndex = 0x98;  // int32, -1 == no alternative
 inline constexpr std::size_t StringSize = 24;
 }
 

@@ -625,28 +625,42 @@ bool senderIsLoopback(void* sender) {
     return false;
 }
 
-// Builds a 1.26.70 chat TextPacket. The body is the variant
+// Builds a 1.26.70 chat TextPacket. The body is one variant
 // oneOf<MessageOnly, AuthorAndMessage, MessageAndParams>; alternative 1 is the
-// chat one, whose two strings sit at payload +0x00 (author) and +0x18
-// (message), with the variant index at +0x30. Only live strings are assigned
-// and only the index is written, so the destructor walks exactly the fields
-// the factory set up.
+// chat one, with the author string at payload +0x60 and the message at +0x78,
+// and the index at +0x98 is set to 1 after both strings are live so the
+// destructor tears down exactly what was built.
+//
+// Every write is checked first: a slot is only assigned when it is still zeroed
+// or already a short string that points at itself. That way a build whose
+// layout differs leaves the packet alone instead of laying a string over a live
+// pointer, which is what aborted the app twice.
 [[maybe_unused]] bool fillTextPacket12670(void* packet, const std::string& author,
                          const std::string& message) {
     namespace Text = bettertools::sdk::offsets::TextPacketPayload12670;
     auto* base = reinterpret_cast<unsigned char*>(packet) +
                  bettertools::sdk::offsets::Packet::Size;
 
-    // A factory-default packet is zeroed; an all-zero 24-byte block is also a
-    // valid empty std::string, so assigning into it is safe. Anything else
-    // means this build's layout differs and writing would corrupt live data.
-    const auto slotEmpty = [base](std::size_t offset) {
-        for (std::size_t i = 0; i < Text::StringSize; ++i)
-            if (base[offset + i] != 0) return false;
-        return true;
+    // libc++ on Android keeps the reversed string layout: capacity at +0, with
+    // the low bit marking a heap allocation, and the data pointer at +0x10.
+    const auto slotWritable = [base](std::size_t offset) {
+        const unsigned char* slot = base + offset;
+        bool zeroed = true;
+        for (std::size_t i = 0; i < Text::StringSize; ++i) {
+            if (slot[i] != 0) {
+                zeroed = false;
+                break;
+            }
+        }
+        if (zeroed) return true;          // all-zero block reads as empty short
+        if ((slot[0] & 1u) != 0) return false;  // heap string, not ours to touch
+        std::uintptr_t data = 0;
+        std::memcpy(&data, slot + 0x10, sizeof(data));
+        const auto self = reinterpret_cast<std::uintptr_t>(slot);
+        return data >= self && data < self + Text::StringSize;
     };
-    if (!slotEmpty(Text::mAuthor) || !slotEmpty(Text::mMessage)) {
-        logger().warn("CommentHotkey: TextPacket slots are not empty, layout differs");
+    if (!slotWritable(Text::mAuthor) || !slotWritable(Text::mMessage)) {
+        logger().warn("CommentHotkey: TextPacket body is not shaped like alternative 1, not written");
         return false;
     }
 
@@ -654,16 +668,22 @@ bool senderIsLoopback(void* sender) {
     *reinterpret_cast<std::string*>(base + Text::mAuthor) = author;
     logger().debug("CommentHotkey: message at +0x{:x}", Text::mMessage);
     *reinterpret_cast<std::string*>(base + Text::mMessage) = message;
-    logger().debug("CommentHotkey: type at +0x{:x} = 1 (Chat)", Text::mType);
-    *reinterpret_cast<std::uint32_t*>(base + Text::mType) = 1;
+
+    auto* index = reinterpret_cast<std::int32_t*>(base + Text::mVariantIndex);
+    logger().debug("CommentHotkey: body index at +0x{:x} ({} -> 1)",
+                   Text::mVariantIndex, *index);
+    *index = 1;
+
+    logger().debug("CommentHotkey: type byte at +0x{:x} ({} -> 1, Chat)",
+                   Text::mType, static_cast<int>(base[Text::mType]));
+    base[Text::mType] = 1;
     return true;
 }
 
-// Read-only hex dump of a freshly built TextPacket. The factory returns a
-// default-constructed packet, so every field it sets (type byte, variant index,
-// the live std::string) shows up in the dump and the layout can be recovered
-// from a single Logcat capture. Nothing is written, so this cannot corrupt the
-// packet the destructor later walks.
+// Read-only dump of a freshly built TextPacket: the raw rows plus a decode of
+// every aligned qword, so one Logcat capture says where this build keeps its
+// short strings, its heap strings, its -1 sentinels and its non-zero bytes.
+// Nothing is written, so this cannot corrupt the packet the destructor walks.
 void dumpTextPacketLayout() {
     std::shared_ptr<void> packet = g_createPacket(kTextPacketId);
     if (!packet) {
@@ -683,6 +703,39 @@ void dumpTextPacketLayout() {
             row += ' ';
         }
         logger().debug("CommentHotkey:   +0x{:03x}: {}", base, row);
+    }
+
+    logger().debug("CommentHotkey: decode (qword at offset -> what it looks like):");
+    const auto packetAddr = reinterpret_cast<std::uintptr_t>(bytes);
+    for (std::size_t off = 0; off + 0x18 <= 0x140; off += 8) {
+        const unsigned char* slot = bytes + off;
+        std::uint64_t value = 0;
+        std::memcpy(&value, slot, sizeof(value));
+        if (value == 0) continue;
+
+        std::uint64_t data = 0;
+        std::memcpy(&data, slot + 0x10, sizeof(data));
+        const auto self = packetAddr + off;
+        std::string what;
+        if ((slot[0] & 1u) != 0) {
+            what = "string(long)";
+        } else if (data >= self && data < self + 24) {
+            what = "string(short)";
+        } else {
+            std::int32_t asInt = 0;
+            std::memcpy(&asInt, slot, sizeof(asInt));
+            if (asInt == -1) {
+                what = "int32 -1";
+            } else if ((value >> 8) == 0) {
+                what = "byte";
+            } else {
+                char hex[24];
+                std::snprintf(hex, sizeof(hex), "0x%llx",
+                              static_cast<unsigned long long>(value));
+                what = hex;
+            }
+        }
+        logger().debug("CommentHotkey:   +0x{:03x} = {} (data 0x{:x})", off, what, data);
     }
 }
 
@@ -774,19 +827,19 @@ void CommentHotkeyModule::sendChatMessage(const std::string& text, bool sendAsMe
             logger().error("CommentHotkey: TextPacket allocation failed");
             return;
         }
-        // The layout is still being read back from the packet destructor. The
-        // last attempt wrote the variant index into what turned out to be a
-        // std::string's data pointer (+0x60), and the teardown freed address 1.
-        // Until the destructor names the real fields, dump and stop: a wrong
-        // write here corrupts the packet and aborts the app, and no comment is
-        // worth a crash.
-        dumpTextPacketLayout();
-        logger().warn(
-            "CommentHotkey: TextPacket(9) layout not confirmed on {}; nothing sent. "
-            "'Send As Me' still works in a local world.",
-            bettertools::core::gamehooks::gameVersion());
-        (void)modern;
-        (void)fillTextPacket12670;
+        // Vanilla clients leave the author empty for TextPacketType::Chat and
+        // let the server stamp the sender, so only the message is carried.
+        if (!fillTextPacket12670(modern.get(), std::string(), text)) {
+            dumpTextPacketLayout();
+            logger().warn(
+                "CommentHotkey: TextPacket(9) not filled on {}; nothing sent. "
+                "'Send As Me' still works in a local world.",
+                bettertools::core::gamehooks::gameVersion());
+            return;
+        }
+        logger().debug("CommentHotkey: transport 'TextPacket(9)' (1.26.70 body)");
+        g_sendToServer(sender, modern.get());
+        logger().debug("CommentHotkey: TextPacket send returned");
         return;
     }
 
