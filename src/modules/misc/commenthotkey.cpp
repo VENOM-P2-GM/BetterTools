@@ -631,7 +631,7 @@ bool senderIsLoopback(void* sender) {
 // (message), with the variant index at +0x30. Only live strings are assigned
 // and only the index is written, so the destructor walks exactly the fields
 // the factory set up.
-bool fillTextPacket12670(void* packet, const std::string& author,
+[[maybe_unused]] bool fillTextPacket12670(void* packet, const std::string& author,
                          const std::string& message) {
     namespace Text = bettertools::sdk::offsets::TextPacketPayload12670;
     auto* base = reinterpret_cast<unsigned char*>(packet) +
@@ -774,16 +774,19 @@ void CommentHotkeyModule::sendChatMessage(const std::string& text, bool sendAsMe
             logger().error("CommentHotkey: TextPacket allocation failed");
             return;
         }
-        if (!fillTextPacket12670(modern.get(), author, text)) {
-            dumpTextPacketLayout();
-            logger().warn("CommentHotkey: TextPacket not sent, layout rejected");
-            return;
-        }
-        logger().debug("CommentHotkey: transport 'TextPacket(9)' (1.26.70 layout)");
-        logger().debug("CommentHotkey: TextPacket(9) author='{}' message='{}'",
-                       author, text);
-        g_sendToServer(sender, modern.get());
-        logger().debug("CommentHotkey: TextPacket send returned");
+        // The layout is still being read back from the packet destructor. The
+        // last attempt wrote the variant index into what turned out to be a
+        // std::string's data pointer (+0x60), and the teardown freed address 1.
+        // Until the destructor names the real fields, dump and stop: a wrong
+        // write here corrupts the packet and aborts the app, and no comment is
+        // worth a crash.
+        dumpTextPacketLayout();
+        logger().warn(
+            "CommentHotkey: TextPacket(9) layout not confirmed on {}; nothing sent. "
+            "'Send As Me' still works in a local world.",
+            bettertools::core::gamehooks::gameVersion());
+        (void)modern;
+        (void)fillTextPacket12670;
         return;
     }
 
