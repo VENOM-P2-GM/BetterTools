@@ -7,6 +7,7 @@
 #include <bettertools/memory/Signatures.hpp>
 #include <bettertools/sdk/Offsets.hpp>
 #include <pl/ModMenu.hpp>
+#include <pl/Logger.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -51,6 +52,11 @@ std::int64_t nowMs() {
 }
 
 void paperDollRendererDetour(void* self, void* arg1, void* arg2) {
+    pl::log::Logger::getOrCreate("BetterTools").info(
+        "[PaperDoll] paperDollRendererDetour called: self=0x{:X} arg1=0x{:X} arg2=0x{:X}",
+        reinterpret_cast<std::uintptr_t>(self),
+        reinterpret_cast<std::uintptr_t>(arg1),
+        reinterpret_cast<std::uintptr_t>(arg2));
     if (!g_inContainerOverlay && self) {
         g_lastRenderer.store(self, std::memory_order_release);
         g_lastArg1.store(arg1, std::memory_order_release);
@@ -59,11 +65,21 @@ void paperDollRendererDetour(void* self, void* arg1, void* arg2) {
 
     PaperDollModule::ControlState state{};
     auto* mod = g_instance.load(std::memory_order_acquire);
+    if (mod) {
+        pl::log::Logger::getOrCreate("BetterTools").info(
+            "[PaperDoll] beforeRender: enabled={} mode={} combat={}",
+            mod->enabled, static_cast<int>(mod->mode()), mod->isCombatActive());
+    }
     if (mod && !mod->beforeRender(self, nullptr, state)) {
+        pl::log::Logger::getOrCreate("BetterTools").info(
+            "[PaperDoll] beforeRender returned false — skipping render");
         return;
     }
     if (paperDollRendererOriginal) {
         paperDollRendererOriginal(self, arg1, arg2);
+    } else {
+        pl::log::Logger::getOrCreate("BetterTools").error(
+            "[PaperDoll] paperDollRendererOriginal is null — render skipped!");
     }
     if (mod) {
         mod->afterRender(nullptr, state);
@@ -96,21 +112,31 @@ void installHook() {
     if (!paperDollRendererHook) {
         const std::uintptr_t target = bettertools::memory::resolve(
             bettertools::memory::SignatureId::PaperDollRendererRender);
+        pl::log::Logger::getOrCreate("BetterTools").info(
+            "[PaperDoll] resolve(PaperDollRendererRender) = 0x{:X}", target);
         if (target) {
             paperDollRendererHook = bettertools::hooks::install(
                 reinterpret_cast<void*>(target),
                 reinterpret_cast<void*>(paperDollRendererDetour),
                 reinterpret_cast<void**>(&paperDollRendererOriginal));
+            pl::log::Logger::getOrCreate("BetterTools").info(
+                "[PaperDoll] paperDollRendererHook installed = {}",
+                paperDollRendererHook != nullptr);
         }
     }
     if (!screenViewRenderHook) {
         const std::uintptr_t target = bettertools::memory::resolve(
             bettertools::memory::SignatureId::ScreenViewRender);
+        pl::log::Logger::getOrCreate("BetterTools").info(
+            "[PaperDoll] resolve(ScreenViewRender) = 0x{:X}", target);
         if (target) {
             screenViewRenderHook = bettertools::hooks::install(
                 reinterpret_cast<void*>(target),
                 reinterpret_cast<void*>(screenViewRenderDetour),
                 reinterpret_cast<void**>(&screenViewRenderOriginal));
+            pl::log::Logger::getOrCreate("BetterTools").info(
+                "[PaperDoll] screenViewRenderHook installed = {}",
+                screenViewRenderHook != nullptr);
         }
     }
 }
