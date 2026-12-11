@@ -771,7 +771,9 @@ void CommentHotkeyModule::sendChatMessage(const std::string& text, bool sendAsMe
         return;
     }
 
-    if (sendAsMe) {
+    // The explicit packet choice wins over the /me default: one toggle is
+    // enough to switch a server profile over, no need to remember the other.
+    if (sendAsMe && !useTextPacket) {
         logger().debug("CommentHotkey: transport '/me' (command packet)");
         sendMeCommand(text, sender);
         return;
