@@ -24,11 +24,14 @@ import struct
 import subprocess
 import sys
 
-VERSION = "v7"
+VERSION = "v8"
 DRIVE_ROOT = os.environ.get("DRIVE_ROOT", "/content/drive")
 SO_PATH = os.environ.get("SO_PATH", "")
+# comma/space separated hex addresses to disassemble on their own, e.g.
+# DISASM=0x9a40a40,0x9a409e8 python3 chat_re.py
+DISASM = os.environ.get("DISASM", "").strip()
 REPORT_PATH = os.environ.get("REPORT_PATH",
-                             os.path.join(DRIVE_ROOT, "MyDrive", "chat_re_report7.txt"))
+                             os.path.join(DRIVE_ROOT, "MyDrive", "chat_re_report8.txt"))
 MIN_SO_BYTES = 50 * 1024 * 1024
 
 try:
@@ -334,6 +337,71 @@ class Arm64Text:
         return cstring(self.blob, off)
 
 
+def parse_addrs(spec):
+    addrs = []
+    for part in re.split(r"[,;\s]+", spec):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            addrs.append(int(part, 16))
+        except ValueError:
+            print("ignoring bad address %r" % part)
+    return addrs
+
+
+def disasm_only(addrs):
+    """Decode the named functions and list every field offset they touch.
+
+    This is the read-back mode: point it at a destructor and it names the real
+    member offsets in the order the object is torn down, which is what the
+    packet layout has to match.
+    """
+    from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+    md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+
+    field_re = re.compile(r"\[(x\d+|sp|w\d+)(?:, #(-?0x[0-9a-f]+|-?\d+))?\]")
+    call_re = re.compile(r"^bl$")
+    targets = []
+    for start in addrs:
+        report("disassembly of 0x%x" % start)
+        off, name = va_to_off(SECTIONS, ORDER, start)
+        if off is None:
+            print("  0x%x is not inside a mapped section" % start)
+            continue
+        print("  in %s, file offset 0x%x" % (name, off))
+        fields, calls, count = [], [], 0
+        end = min(off + 0x800, len(BLOB))
+        for insn in md.disasm(BLOB[off:end], start):
+            print("  0x%x:\t%s\t%s" % (insn.address, insn.mnemonic, insn.op_str))
+            count += 1
+            for reg, imm in field_re.findall(insn.op_str):
+                if reg in ("sp", "wsp"):  # stack traffic, not a member
+                    continue
+                val = int(imm, 0) if imm else 0
+                fields.append((val, insn.mnemonic, reg, insn.address))
+            if call_re.match(insn.mnemonic) or insn.mnemonic == "bl":
+                calls.append((insn.address, insn.op_str))
+            if insn.mnemonic == "ret":
+                break
+        print("  -- %d instruction(s)" % count)
+        if fields:
+            print("  member offsets touched (offset, width, access, at):")
+            seen = set()
+            for val, mnem, reg, at in fields:
+                width = 4 if reg.startswith("w") or mnem.endswith("32") else 8
+                key = (val, mnem)
+                if key in seen:
+                    continue
+                seen.add(key)
+                print("    +0x%-4x %-3d %-6s at 0x%x" % (val, width, mnem, at))
+        if calls:
+            print("  calls:")
+            for at, tgt in calls:
+                print("    at 0x%x -> %s" % (at, tgt))
+        targets.extend(calls)
+
+
 SECTIONS, ORDER = {}, []
 
 
@@ -441,6 +509,16 @@ def run():
     print("mapped %d bytes in %.1fs" % (len(BLOB), time.time() - t0))
     text = Arm64Text(BLOB, SECTIONS)
     print("text indexed in %.1fs" % (time.time() - t0))
+
+    if DISASM:
+        addrs = parse_addrs(DISASM)
+        print("disasm mode, %d address(es)" % len(addrs))
+        try:
+            disasm_only(addrs)
+        finally:
+            sys.stdout = global_stdout
+            print("report file: %s" % mirror.path)
+        return
 
     # ---- 1. every function that materialises the TextPacket id --------
     report("1. functions that build a TextPacket (id 9)")
