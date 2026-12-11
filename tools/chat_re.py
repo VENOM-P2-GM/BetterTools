@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Locate the signed-chat path in libminecraftpe.so (v4).
+"""Locate the signed-chat path in libminecraftpe.so (v5).
 
 Run it in Google Colab:
 
@@ -24,11 +24,11 @@ import struct
 import subprocess
 import sys
 
-VERSION = "v4"
+VERSION = "v5"
 DRIVE_ROOT = os.environ.get("DRIVE_ROOT", "/content/drive")
 SO_PATH = os.environ.get("SO_PATH", "")
 REPORT_PATH = os.environ.get("REPORT_PATH",
-                             os.path.join(DRIVE_ROOT, "MyDrive", "chat_re_report4.txt"))
+                             os.path.join(DRIVE_ROOT, "MyDrive", "chat_re_report5.txt"))
 MIN_SO_BYTES = 50 * 1024 * 1024
 
 try:
@@ -236,6 +236,42 @@ class Arm64Text:
             hits.append(self.va + (i - self.off))
             pos = i + 1
 
+    def imm_sites(self, value):
+        """Every movz wN,#value, whatever the destination register is."""
+        w = self.words
+        if w is None:
+            return []
+        idx = np.nonzero((w & np.uint32(0xFFE0001F)) == np.uint32(0x52800000))[0]
+        if idx.size == 0:
+            return []
+        imm = (w[idx] >> np.uint32(5)) & np.uint32(0xFFFF)
+        return [int(self.va + int(i) * 4) for i in idx[imm == np.uint32(value & 0xFFFF)]]
+
+    def calls_near(self, va, back=0x100, fwd=0x100):
+        """(site, target) for every BL within a window around va."""
+        out = []
+        for pos in range(va - back, va + fwd, 4):
+            if pos < self.va or pos >= self.va + self.size:
+                continue
+            insn = struct.unpack_from("<I", self.blob, self.off + (pos - self.va))[0]
+            if (insn & 0xFC000000) != 0x94000000:
+                continue
+            off = insn & 0x3FFFFFF
+            if off & (1 << 25):
+                off -= 1 << 26
+            out.append((pos, pos + off * 4))
+        return out
+
+    def strings_near(self, va, back=0x100, fwd=0x100):
+        """(delta, text) for adrp/add string loads around va."""
+        out, seen = [], set()
+        for pos in range(va - back, va + fwd, 4):
+            s = self.string_ref(pos)
+            if s and 4 <= len(s) <= 90 and s not in seen:
+                seen.add(s)
+                out.append((pos - va, s))
+        return out
+
     def string_ref(self, va):
         try:
             w1, w2 = struct.unpack_from("<2I", self.blob, self.off + (va - self.va))
@@ -365,117 +401,86 @@ def run():
     text = Arm64Text(BLOB, SECTIONS)
     print("text indexed in %.1fs" % (time.time() - t0))
 
-    # ---- 1. the class name ----------------------------------------------
-    report("1. type_info name 'ChatPacket'")
-    name_hits = []
-    for target in TARGETS:
-        for hit in in_sections(SECTIONS, ORDER, target.encode(), limit=8):
-            start = string_start(hit)
-            raw = cstring(BLOB, start)
-            if not raw:
+    # ---- A. every place the id 361 constant is materialised ------------
+    report("A. ChatPacket(361) constant sites in .text")
+    sites = text.imm_sites(361)
+    print("  %d movz #361 site(s)" % len(sites), flush=True)
+    groups = {}
+    for site in sites:
+        start_va = text.func_start(site)
+        groups.setdefault(start_va if start_va else site, []).append(site)
+    for key in sorted(groups):
+        hits = groups[key]
+        print("  function 0x%x: %d site(s) %s" %
+              (key, len(hits), " ".join("0x%x" % h for h in hits[:8])))
+        for delta, text_hit in text.strings_near(key, back=0, fwd=0x600):
+            print("      +0x%-5x %s" % (delta, text_hit))
+        for site, target in text.calls_near(key, back=0, fwd=0x600)[:12]:
+            print("      BL 0x%x -> 0x%x" % (site, target))
+
+    # ---- B. who references the managed-chat strings -------------------
+    report("B. functions that reference managed-chat strings")
+    needles = (
+        b"Chat Service sign failed",
+        b"Chat Service dropped an outbound global message",
+        b"SignChatMessageResponseData",
+        b"SignChatMessageRequest",
+        b"broadcastChatMessage",
+        b"BroadcastChatMessageRequestData",
+        b"Dropping a legacy chat TextPacket",
+        b"ManagedChat: no player auth token resolved",
+        b"PartyChat_SendChat",
+    )
+    chat_funcs = []
+    for needle in needles:
+        for off in in_sections(SECTIONS, ORDER, needle, limit=3):
+            begin = string_start(off)
+            label = cstring(BLOB, begin, limit=90) or needle.decode()
+            va, sec = off_to_va(SECTIONS, ORDER, begin)
+            if va is None:
                 continue
-            pretty = demangle(raw[1:]) if raw.startswith("N") else demangle(raw)
-            if not (pretty == target or pretty.endswith("::" + target)):
-                continue  # a longer message that merely contains the word
-            va, sec = off_to_va(SECTIONS, ORDER, start)
-            print("  '%s' = %r at file 0x%x (VA 0x%x, %s)" % (target, raw, start, va, sec))
-            name_hits.append((target, start, va))
+            refs = text.xrefs_to(va)
+            print("  %-55r VA 0x%x: %d xref(s)" % (label, va, len(refs)))
+            for ref in refs[:6]:
+                start_va = text.func_start(ref)
+                print("      xref 0x%x -> function %s" %
+                      (ref, ("0x%x" % start_va) if start_va else "?"))
+                if start_va and start_va not in chat_funcs:
+                    chat_funcs.append((start_va, label))
 
-    # ---- 2. type_info -> vtable -----------------------------------------
-    report("2. type_info and vtable")
-    vtables = []
-    for target, off, name_va in name_hits:
-        for ptr in pointers_to(SECTIONS, ORDER, name_va, limit=4):
-            ti_off = ptr - 8
-            ti_va, ti_sec = off_to_va(SECTIONS, ORDER, ti_off)
-            if ti_va is None:
-                continue
-            print("  %s type_info 0x%x (%s)" % (target, ti_va, ti_sec))
-            for vt_ptr in pointers_to(SECTIONS, ORDER, ti_va, limit=4):
-                vt_va, vt_sec = off_to_va(SECTIONS, ORDER, vt_ptr + 8)
-                if vt_va is None:
-                    continue
-                slots = [struct.unpack_from("<Q", BLOB, vt_ptr + 8 + 8 * i)[0] for i in range(3)]
-                print("    vtable 0x%x (%s) first slots %s" %
-                      (vt_va, vt_sec, " ".join("0x%x" % s for s in slots)))
-                vtables.append(vt_va)
+    # ---- C. the two sets intersect -------------------------------------
+    report("C. packet-361 sites inside managed-chat functions")
+    candidates = []
+    for start_va, label in chat_funcs:
+        if start_va in groups:
+            print("  0x%x builds a ChatPacket and references %r" % (start_va, label))
+            candidates.append(start_va)
+    if not candidates:
+        print("  no overlap; managed-chat functions found: %s" %
+              " ".join("0x%x" % f for f, _ in chat_funcs[:12]))
+        candidates = [f for f, _ in chat_funcs[:4]]
 
-    # ---- 3. constructors ------------------------------------------------
-    report("3. code that loads the vtable (ChatPacket constructor)")
-    ctors = []
-    for vt_va in vtables:
-        refs = text.xrefs_to(vt_va)
-        print("  vtable 0x%x: %d adrp/add reference(s)" % (vt_va, len(refs)))
-        for ref in refs:
-            start = text.func_start(ref)
-            print("    xref 0x%x -> function start %s" % (ref, ("0x%x" % start) if start else "?"))
-            if start and start not in ctors:
-                ctors.append(start)
-        if not refs:
-            # Some constructors load the vtable from a literal pool instead.
-            for lit in text.literal_refs(vt_va):
-                start = text.func_start(lit)
-                print("    literal 0x%x -> function start %s" %
-                      (lit, ("0x%x" % start) if start else "?"))
-                if start and start not in ctors:
-                    ctors.append(start)
+    print("\n  packet-361 functions, with the strings they load:")
+    for key in sorted(groups):
+        near = text.strings_near(key, back=0, fwd=0xC00)
+        print("  0x%x: %s" % (key, " | ".join(t for _d, t in near[:6]) or "-"))
 
-    # ---- 4. callers -----------------------------------------------------
-    report("4. callers of the constructor (factory + chat send)")
-    callers = []
-    for ctor in ctors:
-        hits = text.calls_to(ctor)
-        print("  ctor 0x%x: %d call site(s)" % (ctor, len(hits)))
-        for call in hits[:10]:
-            start = text.func_start(call)
-            print("    BL 0x%x -> caller start %s" % (call, ("0x%x" % start) if start else "?"))
-            if start and start not in callers:
-                callers.append(start)
-    if not callers:
-        print("  none (the constructor may store the vtable through a helper)")
-        report("4b. fallback: callers of ChatPacket::getId")
-        for getId in text.packet_id_functions(361):
-            print("  getId 0x%x" % getId)
-            for call in text.calls_to(getId)[:10]:
-                start = text.func_start(call)
-                print("    BL 0x%x -> caller %s" % (call, ("0x%x" % start) if start else "?"))
-                if start and start not in callers:
-                    callers.append(start)
-
-    # ---- 5. strings referenced by each caller ---------------------------
-    report("5. strings each caller references (names the routine)")
-    for start in callers[:12]:
-        refs = []
-        for delta in range(0, 0x1200, 4):
-            s = text.string_ref(start + delta)
-            if s and 4 <= len(s) <= 80 and s not in refs:
-                refs.append(s)
-        print("  0x%x: %s" % (start, " | ".join(refs[:12]) if refs else "-"))
-
-    # ---- 6. chat-service strings for orientation ------------------------
-    report("6. managed-chat related strings in the binary")
-    for needle in (b"ManagedChat", b"Chat Service", b"SignChat", b"Managed Chat"):
-        hits = in_sections(SECTIONS, ORDER, needle, limit=6)
-        for off in hits:
-            s = cstring(BLOB, off)
-            if s:
-                print("  0x%-9x %s" % (off, s))
-
-    # ---- 7. disassembly of the most chat-looking caller -----------------
+    # ---- D. disassembly of the likeliest sender -----------------------
     try:
         from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
     except ImportError:
         print("\n(install capstone to see disassembly: !pip install -q capstone)")
         return
-    if not callers:
-        return
     md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
-    for start in callers[:3]:
-        report("7. first instructions at 0x%x" % start)
-        code = BLOB[text.off + (start - text.va): text.off + (start - text.va) + 0x80]
-        for insn in md.disasm(code, start):
+    for start_va in candidates[:3]:
+        report("D. disassembly of 0x%x" % start_va)
+        code = BLOB[text.off + (start_va - text.va):
+                    text.off + (start_va - text.va) + 0x200]
+        count = 0
+        for insn in md.disasm(code, start_va):
             print("  0x%x:\t%s\t%s" % (insn.address, insn.mnemonic, insn.op_str))
-            if insn.mnemonic == "ret":
+            count += 1
+            if insn.mnemonic == "ret" or count >= 120:
                 break
 
 
