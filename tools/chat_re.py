@@ -24,14 +24,14 @@ import struct
 import subprocess
 import sys
 
-VERSION = "v8"
+VERSION = "v9"
 DRIVE_ROOT = os.environ.get("DRIVE_ROOT", "/content/drive")
 SO_PATH = os.environ.get("SO_PATH", "")
 # comma/space separated hex addresses to disassemble on their own, e.g.
 # DISASM=0x9a40a40,0x9a409e8 python3 chat_re.py
 DISASM = os.environ.get("DISASM", "").strip()
 REPORT_PATH = os.environ.get("REPORT_PATH",
-                             os.path.join(DRIVE_ROOT, "MyDrive", "chat_re_report8.txt"))
+                             os.path.join(DRIVE_ROOT, "MyDrive", "chat_re_report9.txt"))
 MIN_SO_BYTES = 50 * 1024 * 1024
 
 try:
@@ -350,43 +350,85 @@ def parse_addrs(spec):
     return addrs
 
 
-def disasm_only(addrs):
+def looks_like_entry(blob, text, va):
+    """A function starts with a prologue; a mid-function block does not."""
+    try:
+        insn = struct.unpack_from("<I", blob, text.off + (va - text.va))[0]
+    except (struct.error, IndexError):
+        return False
+    if (insn & 0xFFC07FFF) == 0xA9807BFD:      # stp x29, x30, [sp, #-imm]!
+        return True
+    return (insn & 0xFFC003FF) == 0xD10003FF     # sub sp, sp, #imm
+
+
+def find_entry(text, va, window=0x6000):
+    """Nearest prologue at or before va, without snapping a real entry away."""
+    if text is None:
+        return va
+    if looks_like_entry(BLOB, text, va):
+        return va
+    pos = va
+    limit = max(text.va, va - window)
+    while pos > limit:
+        pos -= 4
+        if looks_like_entry(BLOB, text, pos):
+            return pos
+    return va
+
+
+def disasm_only(addrs, text=None):
     """Decode the named functions and list every field offset they touch.
 
-    This is the read-back mode: point it at a destructor and it names the real
-    member offsets in the order the object is torn down, which is what the
-    packet layout has to match.
+    FUNC=1 snaps each address back to its prologue, WINDOW sets the number of
+    bytes decoded (hex), BRIEF=1 prints only memory accesses, calls and returns
+    so a long handler can still be read at a glance.
     """
     from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
     md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
 
+    try:
+        window = int(os.environ.get("WINDOW", "0x900"), 0)
+    except ValueError:
+        window = 0x900
+    brief = os.environ.get("BRIEF", "") not in ("", "0")
+    snap = os.environ.get("FUNC", "") not in ("", "0")
+
     field_re = re.compile(r"\[(x\d+|sp|w\d+)(?:, #(-?0x[0-9a-f]+|-?\d+))?\]")
-    call_re = re.compile(r"^bl$")
-    targets = []
     for start in addrs:
-        report("disassembly of 0x%x" % start)
+        if snap and text is not None:
+            entry = find_entry(text, start)
+            if entry and entry != start:
+                print("  0x%x is mid-function; snapping back to 0x%x" % (start, entry))
+                start = entry
+        report("disassembly of 0x%x%s" % (start, " (brief)" if brief else ""))
         off, name = va_to_off(SECTIONS, ORDER, start)
         if off is None:
             print("  0x%x is not inside a mapped section" % start)
             continue
         print("  in %s, file offset 0x%x" % (name, off))
-        fields, calls, count = [], [], 0
-        end = min(off + 0x800, len(BLOB))
+        fields, calls, count, shown = [], [], 0, 0
+        end = min(off + window, len(BLOB))
         for insn in md.disasm(BLOB[off:end], start):
-            print("  0x%x:\t%s\t%s" % (insn.address, insn.mnemonic, insn.op_str))
             count += 1
+            is_access = bool(field_re.search(insn.op_str))
+            interesting = (is_access or insn.mnemonic in ("bl", "blr", "ret", "br", "b",
+                                                          "cbz", "cbnz", "tbz", "tbnz")
+                           or insn.mnemonic.startswith("b."))
+            if not brief or interesting:
+                print("  0x%x:\t%s\t%s" % (insn.address, insn.mnemonic, insn.op_str))
+                shown += 1
             for reg, imm in field_re.findall(insn.op_str):
                 if reg in ("sp", "wsp"):  # stack traffic, not a member
                     continue
                 val = int(imm, 0) if imm else 0
                 fields.append((val, insn.mnemonic, reg, insn.address))
-            if call_re.match(insn.mnemonic) or insn.mnemonic == "bl":
+            if insn.mnemonic in ("bl", "blr"):
                 calls.append((insn.address, insn.op_str))
             if insn.mnemonic == "ret":
                 break
-        print("  -- %d instruction(s)" % count)
+        print("  -- %d instruction(s) decoded, %d printed" % (count, shown))
         if fields:
-            print("  member offsets touched (offset, width, access, at):")
+            print("  member offsets touched (offset, width, access, first at):")
             seen = set()
             for val, mnem, reg, at in fields:
                 width = 4 if reg.startswith("w") or mnem.endswith("32") else 8
@@ -398,8 +440,12 @@ def disasm_only(addrs):
         if calls:
             print("  calls:")
             for at, tgt in calls:
-                print("    at 0x%x -> %s" % (at, tgt))
-        targets.extend(calls)
+                note = ""
+                m = re.search(r"#(0x[0-9a-f]+)", tgt)
+                if m and text is not None:
+                    target = int(m.group(1), 16)
+                    note = " fn-entry" if looks_like_entry(BLOB, text, target) else " mid-block"
+                print("    at 0x%x -> %s%s" % (at, tgt, note))
 
 
 SECTIONS, ORDER = {}, []
@@ -514,7 +560,7 @@ def run():
         addrs = parse_addrs(DISASM)
         print("disasm mode, %d address(es)" % len(addrs))
         try:
-            disasm_only(addrs)
+            disasm_only(addrs, text)
         finally:
             sys.stdout = global_stdout
             print("report file: %s" % mirror.path)
