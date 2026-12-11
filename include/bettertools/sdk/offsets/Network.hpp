@@ -39,17 +39,27 @@ inline constexpr std::size_t mEntriesBegin = 0x30;
 inline constexpr std::size_t mEntriesEnd = 0x38;
 }
 
-// 1.26.70 layout, read back from ClientNetworkHandlerHandleText (the routine
-// that consumes an incoming TextPacket). It loads the message string with its
-// flags byte at +0x30 (size at +0x38), compares the type at +0x60 with 1
-// (Chat), reads the author string at +0x68 (size at +0x70) and gates the
-// author on the flag at +0x80. The 0x38 gap between the variant body and the
-// author string holds the rest of the 48-byte variant plus its index.
+// 1.26.70 layout. Read back from ClientNetworkHandlerHandleText, which is
+// given the packet pointer (not the payload) and works in absolute offsets:
+// it takes the address of the variant at packet+0x30, compares the type at
+// packet+0x60 with 1 (Chat), reads a string at packet+0x68 and gates it on the
+// bool at packet+0x80.
+//
+// The body is oneOf<MessageOnly, AuthorAndMessage, MessageAndParams>: the
+// largest alternative is 48 bytes (two strings, or a string and a param
+// vector), so the variant spans packet+0x30..0x5F, its index sits at +0x60 and
+// the two strings of AuthorAndMessage are the author at +0x30 and the message
+// at +0x48. A factory-default packet has every one of those slots zeroed,
+// which the runtime guard re-checks before anything is written.
+//
+// Offsets below are payload relative: the module addresses the body as
+// `packet + Packet::Size` and adds these.
 namespace TextPacketPayload12670 {
-inline constexpr std::size_t mMessage = 0x30;    // std::string
-inline constexpr std::size_t mType = 0x60;       // uint32, 1 == Chat
-inline constexpr std::size_t mAuthor = 0x68;     // std::string
-inline constexpr std::size_t mHasAuthor = 0x80;  // bool
+inline constexpr std::size_t mAuthor = 0x00;   // std::string
+inline constexpr std::size_t mMessage = 0x18;  // std::string
+inline constexpr std::size_t mType = 0x30;     // uint32, 1 == Chat
+inline constexpr std::size_t mFiltered = 0x38; // std::string, left untouched
+inline constexpr std::size_t mIsLocalized = 0x50;  // bool, left untouched
 inline constexpr std::size_t StringSize = 24;
 }
 

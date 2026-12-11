@@ -648,38 +648,37 @@ bool fillChatPacket(void* packet, const std::string& author, const std::string& 
     return true;
 }
 
-// Builds a 1.26.70 chat TextPacket. Every offset was read back from the
-// receive side (ClientNetworkHandlerHandleText), which loads the message string
-// at +0x30, compares the type at +0x60 with 1, reads the author string at
-// +0x68 and gates it on the flag at +0x80. Only the two live std::strings are
-// assigned (never placement-new over a destroyed object) and the two scalars
-// are written, so the packet destructor walks the same fields the game set up.
+// Builds a 1.26.70 chat TextPacket. The body is the variant
+// oneOf<MessageOnly, AuthorAndMessage, MessageAndParams>; alternative 1 is the
+// chat one, whose two strings sit at payload +0x00 (author) and +0x18
+// (message), with the variant index at +0x30. Only live strings are assigned
+// and only the index is written, so the destructor walks exactly the fields
+// the factory set up.
 bool fillTextPacket12670(void* packet, const std::string& author,
                          const std::string& message) {
     namespace Text = bettertools::sdk::offsets::TextPacketPayload12670;
     auto* base = reinterpret_cast<unsigned char*>(packet) +
                  bettertools::sdk::offsets::Packet::Size;
 
-    // A freshly built packet is default constructed: every slot we touch is
-    // still zeroed. If that is not the case this build's layout differs, and
-    // writing would corrupt a live string, so bail out instead.
+    // A factory-default packet is zeroed; an all-zero 24-byte block is also a
+    // valid empty std::string, so assigning into it is safe. Anything else
+    // means this build's layout differs and writing would corrupt live data.
     const auto slotEmpty = [base](std::size_t offset) {
         for (std::size_t i = 0; i < Text::StringSize; ++i)
             if (base[offset + i] != 0) return false;
         return true;
     };
-    if (!slotEmpty(Text::mMessage) || !slotEmpty(Text::mAuthor)) {
+    if (!slotEmpty(Text::mAuthor) || !slotEmpty(Text::mMessage)) {
         logger().warn("CommentHotkey: TextPacket slots are not empty, layout differs");
         return false;
     }
 
-    logger().debug("CommentHotkey: filling message at +0x{:x}", Text::mMessage);
-    *reinterpret_cast<std::string*>(base + Text::mMessage) = message;
-    logger().debug("CommentHotkey: filling author at +0x{:x}", Text::mAuthor);
+    logger().debug("CommentHotkey: author at +0x{:x}", Text::mAuthor);
     *reinterpret_cast<std::string*>(base + Text::mAuthor) = author;
-    logger().debug("CommentHotkey: type at +0x{:x} = 1", Text::mType);
-    *reinterpret_cast<std::uint32_t*>(base + Text::mType) = 1;  // Chat
-    base[Text::mHasAuthor] = 1;
+    logger().debug("CommentHotkey: message at +0x{:x}", Text::mMessage);
+    *reinterpret_cast<std::string*>(base + Text::mMessage) = message;
+    logger().debug("CommentHotkey: type at +0x{:x} = 1 (Chat)", Text::mType);
+    *reinterpret_cast<std::uint32_t*>(base + Text::mType) = 1;
     return true;
 }
 
@@ -694,10 +693,11 @@ void dumpTextPacketLayout() {
         logger().error("CommentHotkey: TextPacket allocation failed, nothing to dump");
         return;
     }
-    const auto* bytes = reinterpret_cast<const unsigned char*>(packet.get()) +
-                        bettertools::sdk::offsets::Packet::Size;
-    logger().debug("CommentHotkey: TextPacket payload dump ({} bytes):", 0xA0);
-    for (std::size_t base = 0; base < 0xA0; base += 16) {
+    // Absolute offsets from the packet pointer, which is the frame the receive
+    // handler uses, so the dump lines up with a disassembly of it.
+    const auto* bytes = reinterpret_cast<const unsigned char*>(packet.get());
+    logger().debug("CommentHotkey: TextPacket dump from the packet pointer:");
+    for (std::size_t base = 0; base < 0x140; base += 16) {
         std::string row;
         for (std::size_t i = 0; i < 16; ++i) {
             char hex[3];
@@ -705,7 +705,7 @@ void dumpTextPacketLayout() {
             row += hex;
             row += ' ';
         }
-        logger().debug("CommentHotkey:   +0x{:02x}: {}", base, row);
+        logger().debug("CommentHotkey:   +0x{:03x}: {}", base, row);
     }
 }
 
