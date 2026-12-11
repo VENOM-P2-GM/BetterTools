@@ -174,6 +174,7 @@ enum class SignatureId : std::uint16_t {
     BlockSourceGetChunk,
     RenderMaterialGroupGetMaterial,
     HoverTextRendererRenderHoverBox,
+    PaperDollRendererRender,
     MinecraftUIRenderContextGetLineLength,
     MinecraftUIRenderContextFlushText,
     MinecraftUIRenderContextDrawImage,
