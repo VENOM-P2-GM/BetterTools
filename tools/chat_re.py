@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Locate the chat packet layouts in libminecraftpe.so (v6).
+"""Locate the client chat send path in libminecraftpe.so (v7).
 
 Run it in Google Colab:
 
@@ -24,11 +24,11 @@ import struct
 import subprocess
 import sys
 
-VERSION = "v6"
+VERSION = "v7"
 DRIVE_ROOT = os.environ.get("DRIVE_ROOT", "/content/drive")
 SO_PATH = os.environ.get("SO_PATH", "")
 REPORT_PATH = os.environ.get("REPORT_PATH",
-                             os.path.join(DRIVE_ROOT, "MyDrive", "chat_re_report6.txt"))
+                             os.path.join(DRIVE_ROOT, "MyDrive", "chat_re_report7.txt"))
 MIN_SO_BYTES = 50 * 1024 * 1024
 
 try:
@@ -442,100 +442,89 @@ def run():
     text = Arm64Text(BLOB, SECTIONS)
     print("text indexed in %.1fs" % (time.time() - t0))
 
-    # ---- 1. RTTI names ------------------------------------------------
-    report("1. type_info names")
-    name_hits = []
-    for target in TARGETS:
-        for hit in in_sections(SECTIONS, ORDER, target.encode(), limit=8):
-            begin = string_start(hit)
-            raw = cstring(BLOB, begin)
-            if not raw:
-                continue
-            pretty = demangle(raw[1:]) if raw.startswith("N") else demangle(raw)
-            if not (pretty == target or pretty.endswith("::" + target)):
-                continue
-            va, sec = off_to_va(SECTIONS, ORDER, begin)
-            print("  %-12s %r -> VA 0x%x (%s)" % (target, raw, va, sec))
-            name_hits.append((target, va))
+    # ---- 1. every function that materialises the TextPacket id --------
+    report("1. functions that build a TextPacket (id 9)")
+    sites = text.imm_sites(9)
+    print("  %d movz #9 site(s)" % len(sites), flush=True)
+    groups = {}
+    for site in sites:
+        begin = text.func_start(site)
+        groups.setdefault(begin if begin else site, []).append(site)
+    print("  %d distinct function(s)" % len(groups))
 
-    # ---- 2. type_info -> vtable ---------------------------------------
-    report("2. type_info and vtable")
-    vtables = []
-    for target, name_va in name_hits:
-        for ptr in pointers_to(SECTIONS, ORDER, name_va, limit=4):
-            ti_va, ti_sec = off_to_va(SECTIONS, ORDER, ptr - 8)
-            if ti_va is None:
-                continue
-            print("  %s type_info 0x%x (%s)" % (target, ti_va, ti_sec))
-            for vt_ptr in pointers_to(SECTIONS, ORDER, ti_va, limit=4):
-                vt_va, vt_sec = off_to_va(SECTIONS, ORDER, vt_ptr + 8)
-                if vt_va is None:
-                    continue
-                slots = [struct.unpack_from("<Q", BLOB, vt_ptr + 8 + 8 * i)[0]
-                         for i in range(4)]
-                print("    vtable 0x%x (%s) slots %s" %
-                      (vt_va, vt_sec, " ".join("0x%x" % x for x in slots)))
-                vtables.append((target, vt_va))
+    def label(va):
+        found = text.strings_near(va, back=0, fwd=0x400)
+        return " | ".join(t for _d, t in found[:5])
 
-    # ---- 3. constructors and the offsets they store -------------------
-    report("3. constructors of the packet classes")
-    ctors = []
-    for target, vt_va in vtables:
-        refs = text.xrefs_to(vt_va)
-        if not refs:
-            refs = text.literal_refs(vt_va)
-        for ref in refs[:6]:
-            start_va = text.func_start(ref)
-            if start_va and start_va not in [c for c, _n in ctors]:
-                ctors.append((start_va, target))
-                print("  %s ctor 0x%x (from 0x%x)" % (target, start_va, ref))
+    scored = []
+    for begin in sorted(groups):
+        text_near = label(begin)
+        calls = text.calls_near(begin, back=0, fwd=0x400)
+        score = 0
+        low = text_near.lower()
+        for word in ("chat", "say", "message", "author", "text"):
+            if word in low:
+                score += 1
+        scored.append((score, begin, text_near, calls))
 
-    if not ctors:
-        print("  none: no code loads those vtables (RTTI may be stripped)")
+    scored.sort(reverse=True)
+    for score, begin, text_near, calls in scored[:14]:
+        print("  fn 0x%-9x score=%d sites=%s" %
+              (begin, score, " ".join("0x%x" % x for x in groups[begin][:4])))
+        if text_near:
+            print("      strings: %s" % text_near)
+        for site, target in calls[:8]:
+            print("      BL 0x%x -> 0x%x %s" % (site, target, "(%s)" % label(target)[:70]))
 
-    # ---- 4. disassembly ------------------------------------------------
+    # ---- 2. disassembly of the best candidates ------------------------
     try:
         from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
     except ImportError:
-        print("\n(install capstone to decode the constructors: !pip install -q capstone)")
-        md = None
-    else:
-        md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+        print("\n(install capstone to decode: !pip install -q capstone)")
+        return
+    md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
 
-    def disasm(start_va, length=0x300, note=""):
-        if md is None:
-            return
-        report(note or ("disassembly of 0x%x" % start_va))
+    def disasm(start_va, length=0x220):
+        report("disassembly of 0x%x" % start_va)
         base = text.off + (start_va - text.va)
-        code = BLOB[base:base + length]
-        stores = []
         count = 0
-        for insn in md.disasm(code, start_va):
+        for insn in md.disasm(BLOB[base:base + length], start_va):
             print("  0x%x:\t%s\t%s" % (insn.address, insn.mnemonic, insn.op_str))
-            if insn.mnemonic in ("str", "strb", "strh", "stur", "sturb", "stp", "stnp"):
-                stores.append("%s %s" % (insn.mnemonic, insn.op_str))
             count += 1
-            if insn.mnemonic == "ret" or count >= 160:
+            if insn.mnemonic == "ret" or count >= 140:
                 break
-        if stores:
-            print("  stores in that window:")
-            for line in stores:
-                print("    ", line)
 
-    for start_va, target in ctors[:2]:
-        disasm(start_va, 0x240, "%s constructor at 0x%x" % (target, start_va))
+    def takes_string_and_sends(start_va):
+        """A chat sender reads a std::string argument and calls something."""
+        base = text.off + (start_va - text.va)
+        code = BLOB[base:base + 0x200]
+        names = []
+        calls = 0
+        for insn in md.disasm(code, start_va):
+            if insn.mnemonic == "bl":
+                calls += 1
+            names.append(insn.mnemonic)
+            if insn.mnemonic == "ret":
+                break
+        return calls >= 2
 
-    # ---- 5. the handler that reads TextPacket on the way in -----------
-    report("5. ClientNetworkHandlerHandleText (reads the TextPacket fields)")
+    shown = 0
+    for score, begin, text_near, calls in scored:
+        if shown >= 3:
+            break
+        if not takes_string_and_sends(begin):
+            continue
+        disasm(begin)
+        shown += 1
+
+    # ---- 3. the receive side, for reference ---------------------------
+    report("3. ClientNetworkHandlerHandleText (field offsets already known)")
     data, mask = parse_signature(
         "? ? ? D1 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 57 D0 3B "
         "D5 F4 03 00 AA ? ? ? 91 ? ? ? F9 F3 03 02 AA ? ? ? F8 ? ? ? ? ? ? ? 12")
     hits = find_signature(BLOB, text.off, text.off + text.size, data, mask)
-    print("  %d signature hit(s)" % len(hits))
-    for hit in hits[:3]:
-        va = text.va + (hit - text.off)
-        print("  hit 0x%x" % va)
-        disasm(va, 0x260, "TextPacket consumer at 0x%x" % va)
+    for hit in hits[:2]:
+        print("  handler at 0x%x" % (text.va + (hit - text.off)))
 
 
 def selftest():
