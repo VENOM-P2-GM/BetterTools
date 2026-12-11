@@ -555,7 +555,6 @@ namespace {
 // closes the connection when a modern client sends chat through the old
 // packet instead of dropping the message.
 constexpr int kTextPacketId = 9;
-constexpr int kChatPacketId = 361;
 constexpr int kCommandRequestPacketId = 77;
 
 // The game reports its version in several shapes: "1.26.70", "v26.70",
@@ -611,41 +610,19 @@ bool versionAtLeast(int major, int minor, int patch) {
 // ChatPacket payload handling. The layout lives in
 // bettertools::sdk::offsets::ChatPacketPayload; it is validated at runtime
 // because a wrong guess would otherwise be written straight into the packet.
-namespace ChatOffsets = bettertools::sdk::offsets::ChatPacketPayload;
 
-// A default-constructed libc++ std::string is a short string whose size byte
-// is zero. Only that byte is initialized, so it is the only reliable check for
-// "the factory left this field empty".
-bool isEmptyString(const unsigned char* bytes) { return bytes[0] == 0; }
-
-// Fills an unsigned ChatPacket. Returns false (and leaves the packet untouched)
-// when the memory does not look like a freshly created ChatPacket, so a build
-// with a different layout falls back to the legacy packet instead of corrupting
-// memory.
-bool fillChatPacket(void* packet, const std::string& author, const std::string& text) {
-    auto* base = reinterpret_cast<unsigned char*>(packet) +
-                 bettertools::sdk::offsets::Packet::Size;
-
-    constexpr std::size_t fields[ChatOffsets::SignedChat::FieldCount] = {
-        ChatOffsets::SignedChat::mKeyId,        ChatOffsets::SignedChat::mSenderId,
-        ChatOffsets::SignedChat::mMessageId,    ChatOffsets::SignedChat::mScanText,
-        ChatOffsets::SignedChat::mRedactedText, ChatOffsets::SignedChat::mAuthorName,
-        ChatOffsets::SignedChat::mSignature};
-
-    for (std::size_t offset : fields) {
-        if (!isEmptyString(base + offset)) {
-            logger().warn("CommentHotkey: ChatPacket layout differs at 0x{:X}", offset);
-            return false;
-        }
-    }
-
-    // The signing fields (key id, message id, redacted text, signature) stay
-    // empty: 1.26.70 accepts an unsigned message, carrying the sender id, the
-    // scanned text and the author name only.
-    *reinterpret_cast<std::string*>(base + ChatOffsets::SignedChat::mSenderId) = author;
-    *reinterpret_cast<std::string*>(base + ChatOffsets::SignedChat::mScanText) = text;
-    *reinterpret_cast<std::string*>(base + ChatOffsets::SignedChat::mAuthorName) = author;
-    return true;
+// A local world runs the client and the server in one process, so the packet
+// sender is the LoopbackPacketSender and the sendToServer that was resolved by
+// signature sits in its vtable. A remote world talks to the server through the
+// network handler, whose vtable does not carry that function.
+bool senderIsLoopback(void* sender) {
+    if (!sender || !g_sendToServer) return false;
+    const auto* vptr = *reinterpret_cast<std::uintptr_t* const*>(sender);
+    if (!vptr) return false;
+    const auto target = reinterpret_cast<std::uintptr_t>(g_sendToServer);
+    for (std::size_t slot = 0; slot < 48; ++slot)
+        if (vptr[slot] == target) return true;
+    return false;
 }
 
 // Builds a 1.26.70 chat TextPacket. The body is the variant
@@ -771,42 +748,26 @@ void CommentHotkeyModule::sendChatMessage(const std::string& text, bool sendAsMe
         return;
     }
 
-    // The explicit packet choice wins over the /me default: one toggle is
-    // enough to switch a server profile over, no need to remember the other.
-    if (sendAsMe && !useTextPacket) {
-        logger().debug("CommentHotkey: transport '/me' (command packet)");
+    // The transport follows the world, not a toggle. "/me" is a command, and a
+    // third-party server answers it with "Unknown command"; a player chat
+    // message is a packet, and in a local world the loopback path is the one
+    // that carries "/me" without any server command registry involved. So a
+    // local world uses the command, a remote world uses the chat packet, and
+    // the toggle only forces the packet where the command would work.
+    const bool localWorld = senderIsLoopback(sender);
+    if (sendAsMe && !useTextPacket && localWorld) {
+        logger().debug("CommentHotkey: transport '/me' (local world, command packet)");
         sendMeCommand(text, sender);
         return;
     }
-
-    // 1.26.70+ routes player chat through ChatPacket. Build the signed-chat
-    // block unsigned, exactly like a client that cannot reach the chat service.
-    // Servers that never enabled managed chat still read TextPacket(9), so the
-    // toggle picks the packet instead of the build version.
-    if (versionAtLeast(1, 26, 70) && !useTextPacket) {
-        std::shared_ptr<void> chat = g_createPacket(kChatPacketId);
-        if (chat && fillChatPacket(chat.get(), author, text)) {
-            logger().debug("CommentHotkey: transport 'ChatPacket(361)' (unsigned)");
-            logger().debug(
-                "CommentHotkey: ChatPacket(361) author='{}' message='{}' game='{}'",
-                author, text, bettertools::core::gamehooks::gameVersion());
-            g_sendToServer(sender, chat.get());
-            logger().debug("CommentHotkey: ChatPacket send returned");
-            logger().debug(
-                "CommentHotkey: unsigned chat may be dropped; 'Send As Me' is the "
-                "default transport and shows up as '* <name> <text>'");
-            return;
-        }
-        logger().warn("CommentHotkey: ChatPacket unavailable, using TextPacket");
+    if (sendAsMe && localWorld) {
+        logger().debug("CommentHotkey: 'Use Text Packet' overrides /me in this world");
     }
 
-    // The 1.26.70 TextPacket is not the structure this module was written
-    // against: its AuthorAndMessage variant sits at different offsets, so
-    // forging it wrote through a live std::string and the packet destructor
-    // aborted while freeing string bytes as a pointer (SIGABRT, "Pointer tag
-    // ... was truncated"). Never touch the union on a build whose layout has
-    // not been read back from the device; dump the freshly built packet
-    // instead, which is read-only, and refuse to send.
+    // Unsigned ChatPacket(361) was tried here and is dropped by the managed
+    // chat policy on the device, twice, so the chat packet below is the only
+    // form the game itself sends to a server that never enabled signing.
+
     if (versionAtLeast(1, 26, 70)) {
         std::shared_ptr<void> modern = g_createPacket(kTextPacketId);
         if (!modern) {
