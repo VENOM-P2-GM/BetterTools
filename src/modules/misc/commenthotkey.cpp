@@ -648,6 +648,32 @@ bool fillChatPacket(void* packet, const std::string& author, const std::string& 
     return true;
 }
 
+// Read-only hex dump of a freshly built TextPacket. The factory returns a
+// default-constructed packet, so every field it sets (type byte, variant index,
+// the live std::string) shows up in the dump and the layout can be recovered
+// from a single Logcat capture. Nothing is written, so this cannot corrupt the
+// packet the destructor later walks.
+void dumpTextPacketLayout() {
+    std::shared_ptr<void> packet = g_createPacket(kTextPacketId);
+    if (!packet) {
+        logger().error("CommentHotkey: TextPacket allocation failed, nothing to dump");
+        return;
+    }
+    const auto* bytes = reinterpret_cast<const unsigned char*>(packet.get()) +
+                        bettertools::sdk::offsets::Packet::Size;
+    logger().debug("CommentHotkey: TextPacket payload dump ({} bytes):", 0xA0);
+    for (std::size_t base = 0; base < 0xA0; base += 16) {
+        std::string row;
+        for (std::size_t i = 0; i < 16; ++i) {
+            char hex[3];
+            std::snprintf(hex, sizeof(hex), "%02x", bytes[base + i]);
+            row += hex;
+            row += ' ';
+        }
+        logger().debug("CommentHotkey:   +0x{:02x}: {}", base, row);
+    }
+}
+
 } // namespace
 
 void CommentHotkeyModule::sendMeCommand(const std::string& text, void* sender) {
@@ -735,6 +761,22 @@ void CommentHotkeyModule::sendChatMessage(const std::string& text, bool sendAsMe
             return;
         }
         logger().warn("CommentHotkey: ChatPacket unavailable, using TextPacket");
+    }
+
+    // The 1.26.70 TextPacket is not the structure this module was written
+    // against: its AuthorAndMessage variant sits at different offsets, so
+    // forging it wrote through a live std::string and the packet destructor
+    // aborted while freeing string bytes as a pointer (SIGABRT, "Pointer tag
+    // ... was truncated"). Never touch the union on a build whose layout has
+    // not been read back from the device; dump the freshly built packet
+    // instead, which is read-only, and refuse to send.
+    if (versionAtLeast(1, 26, 70)) {
+        dumpTextPacketLayout();
+        logger().warn(
+            "CommentHotkey: TextPacket layout unverified on {}; nothing sent. "
+            "Leave 'Send As Me' on to use /me.",
+            bettertools::core::gamehooks::gameVersion());
+        return;
     }
 
     // Legacy path (pre-1.26.70, or when the ChatPacket layout did not match).
