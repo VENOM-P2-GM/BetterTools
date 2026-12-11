@@ -5,6 +5,7 @@
 #include "visual/hitbox.hpp"
 #include "visual/hitrange.hpp"
 #include "misc/hitsound.hpp"
+#include "misc/commenthotkey.hpp"
 #include "misc/commandhotkey.hpp"
 #include "visual/wings.hpp"
 #include "visual/jumpcircle.hpp"
@@ -63,6 +64,7 @@ void registerAllModules() {
     registry.emplace<HitboxModule>();
     registry.emplace<HitRangeModule>();
     registry.emplace<HitSoundModule>();
+    registry.emplace<CommentHotkeyModule>();
     registry.emplace<CommandHotkeyModule>();
     registry.emplace<WingsModule>();
     registry.emplace<JumpCircleModule>();
