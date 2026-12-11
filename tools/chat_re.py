@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Locate the signed-chat path in libminecraftpe.so (v2).
+"""Locate the signed-chat path in libminecraftpe.so (v4).
 
 Run it in Google Colab:
 
