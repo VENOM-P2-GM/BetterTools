@@ -648,6 +648,41 @@ bool fillChatPacket(void* packet, const std::string& author, const std::string& 
     return true;
 }
 
+// Builds a 1.26.70 chat TextPacket. Every offset was read back from the
+// receive side (ClientNetworkHandlerHandleText), which loads the message string
+// at +0x30, compares the type at +0x60 with 1, reads the author string at
+// +0x68 and gates it on the flag at +0x80. Only the two live std::strings are
+// assigned (never placement-new over a destroyed object) and the two scalars
+// are written, so the packet destructor walks the same fields the game set up.
+bool fillTextPacket12670(void* packet, const std::string& author,
+                         const std::string& message) {
+    namespace Text = bettertools::sdk::offsets::TextPacketPayload12670;
+    auto* base = reinterpret_cast<unsigned char*>(packet) +
+                 bettertools::sdk::offsets::Packet::Size;
+
+    // A freshly built packet is default constructed: every slot we touch is
+    // still zeroed. If that is not the case this build's layout differs, and
+    // writing would corrupt a live string, so bail out instead.
+    const auto slotEmpty = [base](std::size_t offset) {
+        for (std::size_t i = 0; i < Text::StringSize; ++i)
+            if (base[offset + i] != 0) return false;
+        return true;
+    };
+    if (!slotEmpty(Text::mMessage) || !slotEmpty(Text::mAuthor)) {
+        logger().warn("CommentHotkey: TextPacket slots are not empty, layout differs");
+        return false;
+    }
+
+    logger().debug("CommentHotkey: filling message at +0x{:x}", Text::mMessage);
+    *reinterpret_cast<std::string*>(base + Text::mMessage) = message;
+    logger().debug("CommentHotkey: filling author at +0x{:x}", Text::mAuthor);
+    *reinterpret_cast<std::string*>(base + Text::mAuthor) = author;
+    logger().debug("CommentHotkey: type at +0x{:x} = 1", Text::mType);
+    *reinterpret_cast<std::uint32_t*>(base + Text::mType) = 1;  // Chat
+    base[Text::mHasAuthor] = 1;
+    return true;
+}
+
 // Read-only hex dump of a freshly built TextPacket. The factory returns a
 // default-constructed packet, so every field it sets (type byte, variant index,
 // the live std::string) shows up in the dump and the layout can be recovered
@@ -771,11 +806,21 @@ void CommentHotkeyModule::sendChatMessage(const std::string& text, bool sendAsMe
     // not been read back from the device; dump the freshly built packet
     // instead, which is read-only, and refuse to send.
     if (versionAtLeast(1, 26, 70)) {
-        dumpTextPacketLayout();
-        logger().warn(
-            "CommentHotkey: TextPacket layout unverified on {}; nothing sent. "
-            "Leave 'Send As Me' on to use /me.",
-            bettertools::core::gamehooks::gameVersion());
+        std::shared_ptr<void> modern = g_createPacket(kTextPacketId);
+        if (!modern) {
+            logger().error("CommentHotkey: TextPacket allocation failed");
+            return;
+        }
+        if (!fillTextPacket12670(modern.get(), author, text)) {
+            dumpTextPacketLayout();
+            logger().warn("CommentHotkey: TextPacket not sent, layout rejected");
+            return;
+        }
+        logger().debug("CommentHotkey: transport 'TextPacket(9)' (1.26.70 layout)");
+        logger().debug("CommentHotkey: TextPacket(9) author='{}' message='{}'",
+                       author, text);
+        g_sendToServer(sender, modern.get());
+        logger().debug("CommentHotkey: TextPacket send returned");
         return;
     }
 

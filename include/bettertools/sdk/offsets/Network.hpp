@@ -39,6 +39,21 @@ inline constexpr std::size_t mEntriesBegin = 0x30;
 inline constexpr std::size_t mEntriesEnd = 0x38;
 }
 
+// 1.26.70 layout, read back from ClientNetworkHandlerHandleText (the routine
+// that consumes an incoming TextPacket). It loads the message string with its
+// flags byte at +0x30 (size at +0x38), compares the type at +0x60 with 1
+// (Chat), reads the author string at +0x68 (size at +0x70) and gates the
+// author on the flag at +0x80. The 0x38 gap between the variant body and the
+// author string holds the rest of the 48-byte variant plus its index.
+namespace TextPacketPayload12670 {
+inline constexpr std::size_t mMessage = 0x30;    // std::string
+inline constexpr std::size_t mType = 0x60;       // uint32, 1 == Chat
+inline constexpr std::size_t mAuthor = 0x68;     // std::string
+inline constexpr std::size_t mHasAuthor = 0x80;  // bool
+inline constexpr std::size_t StringSize = 24;
+}
+
+// Pre-1.26.70 layout this module was originally written against.
 namespace TextPacketPayload {
 inline constexpr std::size_t mBody = 0x60;
 inline constexpr std::size_t mVariantIndex = 0x98;
