@@ -4,10 +4,6 @@
 
 namespace bettertools::sdk::offsets {
 
-namespace HudPlayerRenderer {
-inline constexpr std::size_t mTimeRemaining = 0xC;
-}
-
 namespace UIControl {
 inline constexpr std::size_t mPosition = 0x10;
 inline constexpr std::size_t mSize = 0x40;

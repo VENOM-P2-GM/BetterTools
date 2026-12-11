@@ -2,6 +2,7 @@
 #include "hud/armorhud.hpp"
 #include "hud/inventoryhud.hpp"
 #include "hud/crosshair.hpp"
+#include "hud/paperdoll.hpp"
 #include "visual/hitbox.hpp"
 #include "visual/hitrange.hpp"
 #include "misc/hitsound.hpp"
@@ -60,6 +61,7 @@ void registerAllModules() {
     registry.emplace<ArmorHudModule>();
     registry.emplace<InventoryHudModule>();
     registry.emplace<CrosshairModule>();
+    registry.emplace<PaperDollModule>();
     registry.emplace<HitboxModule>();
     registry.emplace<HitRangeModule>();
     registry.emplace<HitSoundModule>();
