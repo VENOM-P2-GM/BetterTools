@@ -115,6 +115,15 @@ void installHook() {
         pl::log::Logger::getOrCreate("BetterTools").info(
             "[PaperDoll] resolve(PaperDollRendererRender) = 0x{:X}", target);
         if (target) {
+            // Verify the vtable at runtime: read slot 6 from vtable @ 0x139c0e80
+            // Base address = target - 0x7fdb5fc (file offset of the function)
+            const std::uintptr_t base = target - 0x7fdb5fc;
+            const std::uintptr_t vtableAddr = base + 0x139c0e80;
+            void* vtableSlot6 = nullptr;
+            std::memcpy(&vtableSlot6, reinterpret_cast<void*>(vtableAddr + 6 * 8), sizeof(void*));
+            pl::log::Logger::getOrCreate("BetterTools").info(
+                "[PaperDoll] vtable @ 0x{:X} slot 6 = 0x{:X} (target = 0x{:X})",
+                vtableAddr, reinterpret_cast<std::uintptr_t>(vtableSlot6), target);
             paperDollRendererHook = bettertools::hooks::install(
                 reinterpret_cast<void*>(target),
                 reinterpret_cast<void*>(paperDollRendererDetour),
