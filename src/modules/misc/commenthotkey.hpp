@@ -38,6 +38,9 @@
 //   m_buttonScale      uniform multiplier applied to every button
 //   m_buttonOpacity    opacity baked into the SVG frame and label alpha
 //   m_sendAsMe         send comments as "/me <text>" (default) instead of a chat packet
+//   m_useTextPacket    with m_sendAsMe off, send the legacy TextPacket(9) even on
+//                      1.26.70+ (the packet vanilla still uses for servers that
+//                      do not run the signed chat service)
 //   m_commentN         slot toggle
 //   m_commentNText     the chat message
 //   m_commentNKeybind  Android key code (0 = no keyboard binding)
@@ -88,7 +91,8 @@ private:
 
     // Sends one comment as chat. chat must run on the game thread: it touches
     // the packet factory and the network stack.
-    static void sendChatMessage(const std::string& text, bool sendAsMe);
+    static void sendChatMessage(const std::string& text, bool sendAsMe,
+                                bool useTextPacket);
     // "/me" goes through a command packet, which needs no chat signature.
     static void sendMeCommand(const std::string& text, void* sender);
 
@@ -121,4 +125,10 @@ private:
     // so it is the default transport; switch the toggle off to send raw chat
     // packets instead (works on builds/servers that accept unsigned chat).
     bool m_sendAsMe = true;
+
+    // 1.26.70+ clients normally build ChatPacket(361) for player chat, but that
+    // packet is only accepted on a managed-chat session; a third-party server
+    // still expects the legacy TextPacket(9). Switching this on keeps the old
+    // packet on new builds, which is what makes comments work on servers.
+    bool m_useTextPacket = false;
 };

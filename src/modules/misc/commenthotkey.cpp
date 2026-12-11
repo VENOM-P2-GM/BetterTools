@@ -238,11 +238,13 @@ void CommentHotkeyModule::onFrame() {
         pending.swap(m_pendingComments);
     }
     bool sendAsMe = false;
+    bool useTextPacket = false;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         sendAsMe = m_sendAsMe;
+        useTextPacket = m_useTextPacket;
     }
-    for (const auto& text : pending) sendChatMessage(text, sendAsMe);
+    for (const auto& text : pending) sendChatMessage(text, sendAsMe, useTextPacket);
 }
 
 void CommentHotkeyModule::queueComment(const std::string& text) {
@@ -431,12 +433,17 @@ void CommentHotkeyModule::loadConfig(const nlohmann::json& j) {
     if (j.contains("m_sendAsMe") && j["m_sendAsMe"].is_boolean())
         sendAsMe = j["m_sendAsMe"].get<bool>();
 
+    bool useTextPacket = m_useTextPacket;
+    if (j.contains("m_useTextPacket") && j["m_useTextPacket"].is_boolean())
+        useTextPacket = j["m_useTextPacket"].get<bool>();
+
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_buttonScale = scale;
         m_buttonOpacity = opacity;
         m_cooldownMs = cooldown;
         m_sendAsMe = sendAsMe;
+        m_useTextPacket = useTextPacket;
         applyDefaultCommentsLocked();
 
         for (std::size_t i = 0; i < MaxComments; ++i) {
@@ -511,6 +518,7 @@ void CommentHotkeyModule::saveConfig(nlohmann::json& j) {
     j["m_buttonScale"] = m_buttonScale;
     j["m_buttonOpacity"] = m_buttonOpacity;
     j["m_sendAsMe"] = m_sendAsMe;
+    j["m_useTextPacket"] = m_useTextPacket;
 
     // Always emit every slot with its full key set so the menu registers the
     // fields at startup; a disabled slot emits defaults that take effect as
@@ -667,7 +675,8 @@ void CommentHotkeyModule::sendMeCommand(const std::string& text, void* sender) {
     logger().debug("CommentHotkey: /me send returned");
 }
 
-void CommentHotkeyModule::sendChatMessage(const std::string& text, bool sendAsMe) {
+void CommentHotkeyModule::sendChatMessage(const std::string& text, bool sendAsMe,
+                                          bool useTextPacket) {
     if (text.empty()) return;
     if (!resolvePacketFunctions()) {
         logger().warn("CommentHotkey: packet functions unavailable");
@@ -702,15 +711,19 @@ void CommentHotkeyModule::sendChatMessage(const std::string& text, bool sendAsMe
     }
 
     if (sendAsMe) {
+        logger().debug("CommentHotkey: transport '/me' (command packet)");
         sendMeCommand(text, sender);
         return;
     }
 
     // 1.26.70+ routes player chat through ChatPacket. Build the signed-chat
     // block unsigned, exactly like a client that cannot reach the chat service.
-    if (versionAtLeast(1, 26, 70)) {
+    // Servers that never enabled managed chat still read TextPacket(9), so the
+    // toggle picks the packet instead of the build version.
+    if (versionAtLeast(1, 26, 70) && !useTextPacket) {
         std::shared_ptr<void> chat = g_createPacket(kChatPacketId);
         if (chat && fillChatPacket(chat.get(), author, text)) {
+            logger().debug("CommentHotkey: transport 'ChatPacket(361)' (unsigned)");
             logger().debug(
                 "CommentHotkey: ChatPacket(361) author='{}' message='{}' game='{}'",
                 author, text, bettertools::core::gamehooks::gameVersion());
@@ -753,6 +766,7 @@ void CommentHotkeyModule::sendChatMessage(const std::string& text, bool sendAsMe
     new (reinterpret_cast<void*>(payload + TextPacketPayload::AuthorAndMessage::mMessage))
         std::string(text);
 
+    logger().debug("CommentHotkey: transport 'TextPacket(9)' (legacy chat)");
     logger().debug(
         "CommentHotkey: TextPacket(9) author='{}' message='{}' game='{}'",
         author, text, bettertools::core::gamehooks::gameVersion());
