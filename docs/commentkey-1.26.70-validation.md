@@ -159,3 +159,12 @@ f68=absent first=empty second=present`. The sender then returned; delivery is
 still unconfirmed. No `origin=other` observation is visible in the screenshot,
 so it does not yet provide a manual-chat comparison. This does not establish
 whether the manual path bypasses the hook or was exercised during observation.
+
+The user then reported that sending a manual chat message while CommentKey was
+enabled produced no new diagnostic line. This means the current observation
+did not identify such a packet; it does not prove which path was used or why
+it was missed. The `0x9aed4b4` candidate invokes vtable slot `0x18` on an object
+obtained from another virtual call, whereas the diagnostic currently hooks the
+specific function at `0xc39da04`. The slot's identity and target have not been
+verified for the user's build and should not be hooked or called based on the
+slot number alone.
