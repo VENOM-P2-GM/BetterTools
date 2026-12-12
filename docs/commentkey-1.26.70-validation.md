@@ -89,3 +89,12 @@ A subsequent device-supplied disassembly shows that the candidate at
 semantics of that helper remain unknown. `tools/commentkey_trace_report.py`
 collects a bounded read-only disassembly report for that region and its direct
 call sites; it verifies the previously reported library hash first.
+
+The bounded report's two literals (`chat.type.sleeping` and
+`multiplayer.playersSkippingNight`) show the stack-allocated constructor call
+is associated with sleeping/night-skip messages, so it is not evidence of the
+ordinary client chat-send path. A nearby function at `0xcd73448` prepares
+multiple string-shaped inputs and delegates to `0xcd73730` with type value 1;
+it is a candidate authored-text factory, but its full ABI, argument semantics,
+and relationship to player chat have not been verified. Do not call it based
+on this static observation alone.
