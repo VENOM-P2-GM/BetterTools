@@ -9,7 +9,7 @@ The source is public so people can study how a real LeviLauncher mod is structur
 ## Features
 
 - Native C++20 mod built for LeviLauncher and Preloader
-- 50 configurable modules
+- 11 configurable modules
 - Public headers for Minecraft wrappers, offsets, signatures, and utilities
 - Typed event system with runtime subscriptions for other native mods
 - LeviLauncher mod-menu integration and persistent configuration
@@ -17,9 +17,13 @@ The source is public so people can study how a real LeviLauncher mod is structur
 
 ## Modules
 
-**Visual:** Hitbox, HitRange
+**Visual:** Hitbox, HitRange, Wings, Jump Circle, Damage Circle
 
 **HUD:** ArmorHUD, Crosshair, Inventory HUD
+
+**Misc:** Hit Sound, Command Hotkey, CommentKey
+
+**CommentKey** sends saved chat messages via keyboard shortcuts or on-screen buttons. The experimental sender is restricted to the specific Android arm64 Minecraft 1.26.70 build with GNU build ID `c49cfa3e05869104c8915406b8865945b9d9c8a7`. Other builds fail closed. Chat sending on this build has not yet been verified in-game; commands should use Command Hotkey instead.
 
 **Hitbox** can display separate player, mob, and item/non-mob boxes. It includes optional box smoothing, adjustable line thickness, crosshair highlighting, and solid-block occlusion when the game block query is available. The overlay does not modify collisions or attack reach.
 

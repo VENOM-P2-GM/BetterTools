@@ -41,6 +41,7 @@ public:
     const std::vector<Module*>& modules() const;
     void initialize();
     void onFrame();
+    void onClientUpdate();
     bool onMouseEvent(int button, bool isDown);
     bool onKeyEvent(int key, bool isDown);
     void setKeybindBlocked(bool blocked);
