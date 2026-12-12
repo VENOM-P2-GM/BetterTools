@@ -112,3 +112,12 @@ A subsequent direct-branch scan for candidate `0xcd73448` found five call
 sites: `0x9aed46c`, `0xc5a1604`, `0xc5a1b14`, `0xeb8c86c`, and `0xec64a64`.
 These are only static candidates; direct-call scanning does not locate indirect
 calls and none of these callers is yet established as normal player chat.
+
+The bounded caller report confirms the same library hash. At `0x9aed46c`, the
+candidate is passed five inputs and an output address in `x8`; at `0xc5a1b14`,
+the resulting stack object is subsequently passed to a virtual function.
+Neither observation identifies the caller or the virtual function. The native
+constructor at `0xcd73730` also processes two additional string-like inputs at
+packet offsets `0x38` and `0x50` and an optional-like input at `0x68`/`0x80`;
+the current adapter leaves these at factory defaults. Their exact semantics
+and whether their values explain the missing message remain unverified.
