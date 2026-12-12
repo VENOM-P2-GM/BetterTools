@@ -30,10 +30,12 @@ working. Input callbacks queue messages, which are processed on a subsequent
 client-update event. The queue is bounded and cleared on module disable.
 
 The input, packet adapter, ELF note parser, and module integration have synthetic
-host tests. **Android compilation, on-device behavior, and real chat sending
-have not been tested.** In-game testing is required before claiming support.
-Use a private test world/server and avoid sensitive messages. If no sender is
-available, CommentKey will not consume bound keys or transmit messages.
+host tests; the Android CI build succeeded. A device test shows that clicking
+the button queues the message, dispatches it on client update, and returns from
+sendToServer, but the user did not see the message. Delivery and chat display
+remain unverified. Do not interpret the return as acceptance by the server.
+If no sender is available, CommentKey will not consume bound keys or transmit
+messages.
 
 ## Diagnosing a button that does nothing
 
@@ -52,3 +54,19 @@ indicates the client-update callback did not drain the queue. `packet sender
 returned; delivery unconfirmed` confirms only that the native call returned,
 not that the server accepted or displayed the message. Do not share full logs
 without reviewing them for private information.
+
+## Investigating chat identity and the native send path
+
+The current adapter explicitly constructs the authored-message alternative
+with an empty author and leaves the default packet identity fields untouched.
+Some Bedrock server implementations validate both the source name and XUID
+against the authenticated session. For example, Dragonfly's TextHandler at
+`9e625a7cfffd3c8046bbd39d47f2918509ecb27c` rejects non-matching identity fields.
+This is a possible explanation, not proof of why the user's message was not
+shown. Avoid testing this experimental sender on public servers until the game
+chat path and identity handling are understood; do not synthesize credentials.
+
+`tools/commentkey_find_chat_calls.py` performs read-only discovery of direct
+AArch64 calls to the observed packet factory and prints nearby instructions.
+Matches are candidates only, not proof of the game's normal chat flow. It
+requires NumPy and Capstone and is covered by a synthetic branch-decoding test.
