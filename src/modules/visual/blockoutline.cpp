@@ -105,11 +105,12 @@ void renderBlockOutline(void* renderer, void* screenContext) {
     alignas(8) char meshData[OverlayMesh::RenderMeshDataSize]{};
     if (module->showFace && !module->outlineOnly && ((fillColor >> 24) & 0xFFu) != 0) {
         const auto face = blockoutline::boxFace(box, facing);
-        // Two triangles provide a portable translucent face fill.
-        tessBegin(reinterpret_cast<void*>(tessellator), nullptr, 1, 6, 0);
+        // Tessellator primitive 1 is a quad (not a triangle list). Emit a
+        // reversed copy as well so the face stays visible from either side.
+        tessBegin(reinterpret_cast<void*>(tessellator), nullptr, 1, 8, 0);
         setColor(fillColor);
-        emit(face[0]); emit(face[1]); emit(face[2]);
-        emit(face[0]); emit(face[2]); emit(face[3]);
+        emit(face[0]); emit(face[1]); emit(face[2]); emit(face[3]);
+        emit(face[3]); emit(face[2]); emit(face[1]); emit(face[0]);
         renderMesh(screenContext, reinterpret_cast<void*>(tessellator), material, meshData);
     }
 
@@ -117,13 +118,13 @@ void renderBlockOutline(void* renderer, void* screenContext) {
         const auto edges = blockoutline::boxEdges(box);
         const bool thick = module->lineThickness > 1.0f;
         tessBegin(reinterpret_cast<void*>(tessellator), nullptr, thick ? 1 : 4,
-                  static_cast<int>(edges.size() * (thick ? 6 : 2)), 0);
+                  static_cast<int>(edges.size() * (thick ? 8 : 2)), 0);
         setColor(edgeColor);
         for (const auto& edge : edges) {
             if (thick) {
                 const auto halfWidth = module->lineThickness * 0.005f;
-                // Make each edge a camera-facing quad so the outline remains
-                // legible at different viewing angles.
+                // Mode 1 consumes independent quads. Emit both windings for
+                // each camera-facing ribbon, matching the other world overlays.
                 const Vec3 midpoint{(edge.from.x + edge.to.x) * 0.5f,
                                     (edge.from.y + edge.to.y) * 0.5f,
                                     (edge.from.z + edge.to.z) * 0.5f};
@@ -146,7 +147,8 @@ void renderBlockOutline(void* renderer, void* screenContext) {
                 const Vec3 b{edge.from.x - offset.x, edge.from.y - offset.y, edge.from.z - offset.z};
                 const Vec3 c{edge.to.x - offset.x, edge.to.y - offset.y, edge.to.z - offset.z};
                 const Vec3 d{edge.to.x + offset.x, edge.to.y + offset.y, edge.to.z + offset.z};
-                emit(a); emit(b); emit(c); emit(a); emit(c); emit(d);
+                emit(a); emit(b); emit(c); emit(d);
+                emit(d); emit(c); emit(b); emit(a);
             } else {
                 emit(edge.from); emit(edge.to);
             }
