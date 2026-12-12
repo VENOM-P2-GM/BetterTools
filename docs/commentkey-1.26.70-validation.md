@@ -107,3 +107,8 @@ object addressed by `x2` (including a flag at offset `0x18`), and passes type
 value 1 to `0xcd73730`. Its parameter types, field meanings, return ABI and
 caller context are not proven by this alone. The scan found nine direct calls
 to `0xcd73c80`; they must not be assumed to be normal player chat callers.
+
+A subsequent direct-branch scan for candidate `0xcd73448` found five call
+sites: `0x9aed46c`, `0xc5a1604`, `0xc5a1b14`, `0xeb8c86c`, and `0xec64a64`.
+These are only static candidates; direct-call scanning does not locate indirect
+calls and none of these callers is yet established as normal player chat.
