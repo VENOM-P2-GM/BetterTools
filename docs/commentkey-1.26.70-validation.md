@@ -152,3 +152,10 @@ risk. Other sender implementations may bypass this hook, and no observation
 line is not proof that chat was not sent. Test only in a private world; if the
 game becomes unstable disable the mod and restart the game. The current
 experimental sender still does not establish message delivery.
+
+In the user's diagnostic screenshot, the hook enabled successfully and the
+CommentKey-origin packet produced `type=1 variant=1 f38=empty f50=empty
+f68=absent first=empty second=present`. The sender then returned; delivery is
+still unconfirmed. No `origin=other` observation is visible in the screenshot,
+so it does not yet provide a manual-chat comparison. This does not establish
+whether the manual path bypasses the hook or was exercised during observation.
