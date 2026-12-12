@@ -17,9 +17,11 @@ The source is public so people can study how a real LeviLauncher mod is structur
 
 ## Modules
 
-**Visual:** Hitbox, HitRange
+**Visual:** Block Outline, Hitbox, HitRange
 
 **HUD:** ArmorHUD, Crosshair, Inventory HUD
+
+**Block Outline** highlights the block under your crosshair with a configurable outline and selected-face fill. Customize the colors, line thickness, slight expansion, opacity, and optional rainbow or pulse animation. It only changes the visual indicator.
 
 **Hitbox** can display separate player, mob, and item/non-mob boxes. It includes optional box smoothing, adjustable line thickness, crosshair highlighting, and solid-block occlusion when the game block query is available. The overlay does not modify collisions or attack reach.
 

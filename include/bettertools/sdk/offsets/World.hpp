@@ -91,6 +91,8 @@ inline constexpr std::size_t mBlocksReadPtr = 0x30;
 namespace HitResult {
 inline constexpr std::size_t mStartPos = 0;
 inline constexpr std::size_t mType = 24;
+inline constexpr std::size_t mFacing = 28;
+inline constexpr std::size_t mBlockPos = 32;
 inline constexpr std::size_t mPos = 44;
 }
 

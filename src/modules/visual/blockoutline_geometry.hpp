@@ -159,6 +159,13 @@ inline float pulseMultiplier(bool pulse, double seconds, float speed) {
     return 0.42f + 0.58f * wave;
 }
 
+// Thickness is converted to a compact world-space ribbon width. Keeping the
+// factor small avoids oversized slab-like edges at high UI slider values.
+inline float lineHalfWidth(float thickness) {
+    const float safeThickness = std::isfinite(thickness) ? thickness : 2.0f;
+    return std::clamp(safeThickness, 0.5f, 12.0f) * 0.0015f;
+}
+
 inline float clampedOpacity(float opacity, float multiplier = 1.0f) {
     return std::clamp(opacity, 0.0f, 1.0f) * std::clamp(multiplier, 0.0f, 1.0f);
 }
