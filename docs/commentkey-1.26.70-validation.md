@@ -70,3 +70,9 @@ chat path and identity handling are understood; do not synthesize credentials.
 AArch64 calls to the observed packet factory and prints nearby instructions.
 Matches are candidates only, not proof of the game's normal chat flow. It
 requires NumPy and Capstone and is covered by a synthetic branch-decoding test.
+
+The user's scan found three direct calls to the factory and no `mov w0, #9`
+within the chosen lookback window. This does not rule out a normal chat path:
+the packet ID can be passed indirectly, or construction can be inlined. The
+scanner can now print unfiltered call sites and scan additional targets with
+`--all-calls --target ADDRESS`.

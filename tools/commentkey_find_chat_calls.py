@@ -50,54 +50,65 @@ def executable_segments(f):
     return result
 
 
-def inspect(path):
-    hits = []
-    candidates = []
+def inspect(path, targets=(FACTORY_VA,), include_all=False, max_results=4):
+    results = {target: [] for target in targets}
     with open(path, 'rb') as f:
         for offset, va, size in executable_segments(f):
             for start in range(0, size, 8 * 1024 * 1024):
                 f.seek(offset + start)
-                block = f.read(min(8 * 1024 * 1024, size - start))
-                if len(block) != min(8 * 1024 * 1024, size - start):
+                expected = min(8 * 1024 * 1024, size - start)
+                block = f.read(expected)
+                if len(block) != expected:
                     raise ValueError('Truncated executable segment')
-                for relative in direct_calls(block, va + start, FACTORY_VA):
-                    file_pos = offset + start + relative
-                    address = va + start + relative
-                    hits.append(address)
-                    lookback = min(0x100, start + relative)
-                    f.seek(file_pos - lookback)
-                    preceding = f.read(lookback)
-                    mov = struct.pack('<I', MOV_W0_9)
-                    matches = [i for i in range(0, len(preceding) - 3, 4)
-                               if preceding[i:i + 4] == mov]
-                    if matches:
-                        candidates.append((file_pos, address, lookback - matches[-1],
-                                           offset + size))
-        print(f'Direct BL calls to factory: {len(hits)}')
-        print(f'Calls with nearby mov w0, #9: {len(candidates)}')
-        if not candidates:
-            for address in hits[:20]:
-                print(f'  direct call: 0x{address:x}')
-            return
+                for target in results:
+                    for relative in direct_calls(block, va + start, target):
+                        file_pos = offset + start + relative
+                        address = va + start + relative
+                        lookback = min(0x100, start + relative)
+                        f.seek(file_pos - lookback)
+                        preceding = f.read(lookback)
+                        mov = struct.pack('<I', MOV_W0_9)
+                        matches = [i for i in range(0, len(preceding) - 3, 4)
+                                   if preceding[i:i + 4] == mov]
+                        results[target].append((file_pos, address, lookback,
+                                                matches, offset + size))
         md = Cs(CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN)
-        for file_pos, address, back, end in candidates[:4]:
-            begin = file_pos - back
-            length = min(back + 0x90, end - begin)
-            f.seek(begin)
-            code = f.read(length)
-            print(f'\nCandidate at 0x{address:x}:')
-            for ins in md.disasm(code, address - back):
-                print(f'0x{ins.address:x}: {ins.mnemonic} {ins.op_str}')
-        if len(candidates) > 4:
-            print(f'\n{len(candidates) - 4} further candidates omitted')
+        for target, hits in results.items():
+            print(f'\nDirect BL calls to 0x{target:x}: {len(hits)}')
+            selected = hits if include_all else [hit for hit in hits if hit[3]]
+            if not include_all:
+                print(f'Calls with nearby mov w0, #9: {len(selected)}')
+            for _, address, _, _, _ in hits[:50]:
+                print(f'  direct call: 0x{address:x}')
+            if len(hits) > 50:
+                print(f'  ... {len(hits) - 50} more call addresses omitted')
+            for file_pos, address, lookback, matches, segment_end in selected[:max_results]:
+                back = min(0x60, lookback) if include_all else lookback - matches[-1]
+                begin = file_pos - back
+                length = min(back + 0x80, segment_end - begin)
+                f.seek(begin)
+                code = f.read(length)
+                print(f'\nInstructions around call 0x{address:x}:')
+                for ins in md.disasm(code, address - back):
+                    print(f'0x{ins.address:x}: {ins.mnemonic} {ins.op_str}')
+            if len(selected) > max_results:
+                print(f'\n{len(selected) - max_results} additional disassemblies omitted')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('file', help='path to the inspected libminecraftpe.so')
+    parser.add_argument('--target', action='append', type=lambda value: int(value, 0),
+                        help='target virtual address; may be passed multiple times')
+    parser.add_argument('--all-calls', action='store_true',
+                        help='disassemble direct callers even without mov w0, #9 nearby')
+    parser.add_argument('--max-results', type=int, default=4,
+                        help='maximum disassemblies per target (default: 4)')
     args = parser.parse_args()
+    if args.max_results < 0 or args.max_results > 20:
+        parser.error('--max-results must be between 0 and 20')
     try:
-        inspect(args.file)
+        inspect(args.file, args.target or [FACTORY_VA], args.all_calls, args.max_results)
     except (OSError, ValueError) as exc:
         parser.exit(2, f'Error: {exc}\n')
 
