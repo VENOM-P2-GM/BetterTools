@@ -67,12 +67,12 @@ void renderBlockOutline(void* renderer, void* screenContext) {
     const auto screen = reinterpret_cast<std::uintptr_t>(screenContext);
     const auto tessellator = *reinterpret_cast<std::uintptr_t*>(screen + ScreenContext::mTessellator);
     const auto lrp = *reinterpret_cast<std::uintptr_t*>(reinterpret_cast<std::uintptr_t>(renderer) +
-                                                       LevelRenderer::mLevelRendererPlayer);
+                                                       bettertools::sdk::offsets::LevelRenderer::mLevelRendererPlayer);
     if (tessellator < 0x1000 || lrp < 0x1000) return;
     const Vec3 camera{
-        *reinterpret_cast<float*>(lrp + LevelRendererPlayer::mCamPos),
-        *reinterpret_cast<float*>(lrp + LevelRendererPlayer::mCamPos + sizeof(float)),
-        *reinterpret_cast<float*>(lrp + LevelRendererPlayer::mCamPos + sizeof(float) * 2),
+        *reinterpret_cast<float*>(lrp + bettertools::sdk::offsets::LevelRendererPlayer::mCamPos),
+        *reinterpret_cast<float*>(lrp + bettertools::sdk::offsets::LevelRendererPlayer::mCamPos + sizeof(float)),
+        *reinterpret_cast<float*>(lrp + bettertools::sdk::offsets::LevelRendererPlayer::mCamPos + sizeof(float) * 2),
     };
     if (!std::isfinite(camera.x) || !std::isfinite(camera.y) || !std::isfinite(camera.z)) return;
 
