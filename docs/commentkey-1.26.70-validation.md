@@ -76,3 +76,16 @@ within the chosen lookback window. This does not rule out a normal chat path:
 the packet ID can be passed indirectly, or construction can be inlined. The
 scanner can now print unfiltered call sites and scan additional targets with
 `--all-calls --target ADDRESS`.
+
+A follow-up scan found factory callers at `0xc345d6c`, `0xc349154`, and
+`0xecc02a0`; the last loads packet ID `0x3a`, not 9. Direct calls to the
+TextPacket default constructor `0xcd709c0` were found at `0xc34d2f8`
+(the factory) and `0xc5bddd0` (a stack-allocated packet candidate). The latter
+needs further analysis; a constructor call alone does not establish that the
+function handles normal player chat or that its ABI is callable as a chat API.
+
+A subsequent device-supplied disassembly shows that the candidate at
+`0xc5bddd0` calls `0xcd73c80` to create another TextPacket. The identity and
+semantics of that helper remain unknown. `tools/commentkey_trace_report.py`
+collects a bounded read-only disassembly report for that region and its direct
+call sites; it verifies the previously reported library hash first.
