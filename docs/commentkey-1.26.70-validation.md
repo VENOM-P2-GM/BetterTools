@@ -121,3 +121,13 @@ constructor at `0xcd73730` also processes two additional string-like inputs at
 packet offsets `0x38` and `0x50` and an optional-like input at `0x68`/`0x80`;
 the current adapter leaves these at factory defaults. Their exact semantics
 and whether their values explain the missing message remain unverified.
+
+The expanded caller report for `0x9aed46c` shows the first string-like input is
+copied from the result of `0xfc00818`, while two more inputs are prepared via
+other calls before the native factory. The output packet is passed via a virtual
+call at `0x9aed4b4` and destroyed afterwards. This is consistent with a native
+send path but does not establish the caller's identity or the virtual target.
+The second caller, `0xc5a1b14`, forwards its output via a different virtual call
+with additional arguments. Neither excerpt proves where manual client chat is
+sent. More disassembly alone has not established which packet fields differ in
+the user's failing device test.
