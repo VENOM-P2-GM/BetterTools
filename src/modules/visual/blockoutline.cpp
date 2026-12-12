@@ -91,7 +91,12 @@ void renderBlockOutline(void* renderer, void* screenContext) {
         blockoutline::animatedRgb(module->faceColor, module->rainbow, seconds, module->animationSpeed) |
             (module->faceColor & 0xFF000000u), opacity);
 
-    const auto box = blockoutline::makeBlockBox(position, module->expansion);
+    const auto faceBox = blockoutline::makeBlockBox(position, module->expansion);
+    // Keep the wide ribbon outside the block's depth surface (and the game's
+    // native selection box) to prevent z-fighting as thickness increases.
+    const float lineHalfWidth = module->lineThickness * 0.005f;
+    const float edgePadding = std::max(0.003f, lineHalfWidth + 0.003f);
+    const auto edgeBox = blockoutline::makeBlockBox(position, module->expansion + edgePadding);
     const auto emit = [&](Vec3 point) {
         tessVertex(reinterpret_cast<void*>(tessellator), point.x - camera.x,
                    point.y - camera.y, point.z - camera.z);
@@ -104,7 +109,7 @@ void renderBlockOutline(void* renderer, void* screenContext) {
 
     alignas(8) char meshData[OverlayMesh::RenderMeshDataSize]{};
     if (module->showFace && !module->outlineOnly && ((fillColor >> 24) & 0xFFu) != 0) {
-        const auto face = blockoutline::boxFace(box, facing);
+        const auto face = blockoutline::boxFace(faceBox, facing);
         // Tessellator primitive 1 is a quad (not a triangle list). Emit a
         // reversed copy as well so the face stays visible from either side.
         tessBegin(reinterpret_cast<void*>(tessellator), nullptr, 1, 8, 0);
@@ -115,14 +120,14 @@ void renderBlockOutline(void* renderer, void* screenContext) {
     }
 
     if (module->showOutline) {
-        const auto edges = blockoutline::boxEdges(box);
+        const auto edges = blockoutline::boxEdges(edgeBox);
         const bool thick = module->lineThickness > 1.0f;
         tessBegin(reinterpret_cast<void*>(tessellator), nullptr, thick ? 1 : 4,
                   static_cast<int>(edges.size() * (thick ? 8 : 2)), 0);
         setColor(edgeColor);
         for (const auto& edge : edges) {
             if (thick) {
-                const auto halfWidth = module->lineThickness * 0.005f;
+                const auto halfWidth = lineHalfWidth;
                 // Mode 1 consumes independent quads. Emit both windings for
                 // each camera-facing ribbon, matching the other world overlays.
                 const Vec3 midpoint{(edge.from.x + edge.to.x) * 0.5f,
