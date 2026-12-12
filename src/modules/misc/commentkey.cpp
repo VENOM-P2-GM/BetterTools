@@ -1,5 +1,6 @@
 #include "commentkey.hpp"
 #include "commentkey_transport.hpp"
+#include "commentkey_diagnostics.hpp"
 #include "../ModuleRegistry.hpp"
 
 #include <pl/ModMenu.hpp>
@@ -32,13 +33,20 @@ CommentKeyModule::CommentKeyModule(Sender sender)
 
 CommentKeyModule::~CommentKeyModule() { unregisterButtons(); }
 void CommentKeyModule::onInit() {
+    bool ready;
     {
         std::lock_guard lock(mMutex);
         if (!mSender) mSender = bettertools::commentkey::makeGameSender();
+        ready = static_cast<bool>(mSender);
     }
+    bettertools::commentkey::diagnostic(ready ? "init: sender ready" : "init: sender unavailable");
     syncButtons();
 }
+void CommentKeyModule::onEnable() {
+    bettertools::commentkey::diagnostic("module: enabled");
+}
 void CommentKeyModule::onDisable() {
+    bettertools::commentkey::diagnostic("module: disabled; pending messages cleared");
     std::lock_guard lock(mMutex);
     mInput.clearHeldKeys();
     mPending.clear();
@@ -54,6 +62,7 @@ void CommentKeyModule::onClientUpdate() {
         message = std::move(mPending.front());
         mPending.pop_front();
     }
+    bettertools::commentkey::diagnostic("queue: dispatching on client update");
     sender(message);
 }
 
@@ -77,11 +86,17 @@ bool CommentKeyModule::onKeyEvent(int key, bool down) {
 }
 
 void CommentKeyModule::sendButton(std::size_t index) {
+    using bettertools::commentkey::diagnostic;
     std::lock_guard lock(mMutex);
-    auto message = mInput.button(index, enabled && static_cast<bool>(mSender));
-    if (message && !message->empty() && message->size() <= 256 &&
-        message->front() != '/' && mPending.size() < 8)
-        mPending.push_back(std::move(*message));
+    if (!enabled) { diagnostic("button: module disabled"); return; }
+    if (!mSender) { diagnostic("button: sender unavailable"); return; }
+    auto message = mInput.button(index, true);
+    if (!message) { diagnostic("button: slot disabled or empty"); return; }
+    if (message->size() > 256) { diagnostic("button: message exceeds 256 bytes"); return; }
+    if (message->front() == '/') { diagnostic("button: commands are not supported"); return; }
+    if (mPending.size() >= 8) { diagnostic("button: queue full"); return; }
+    mPending.push_back(std::move(*message));
+    diagnostic("button: queued");
 }
 
 void CommentKeyModule::unregisterButtons() {
@@ -107,7 +122,14 @@ void CommentKeyModule::syncButtons() {
             .stylePreset(pl::modmenu::ButtonStylePreset::Keycap)
             .sizeScale(1.0f, 1.0f)
             .onEvent([this, i](std::string_view, pl::modmenu::ButtonEvent event, float) {
-                if (event == pl::modmenu::ButtonEvent::Click) sendButton(i);
+                if (event == pl::modmenu::ButtonEvent::Click) {
+                    bettertools::commentkey::diagnostic("overlay: click event");
+                    sendButton(i);
+                } else if (event == pl::modmenu::ButtonEvent::Down) {
+                    bettertools::commentkey::diagnostic("overlay: down event");
+                } else if (event == pl::modmenu::ButtonEvent::Up) {
+                    bettertools::commentkey::diagnostic("overlay: up event");
+                }
             });
         (void)builder.registerButton();
     }

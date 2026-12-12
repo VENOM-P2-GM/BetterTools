@@ -18,6 +18,7 @@ public:
     ~CommentKeyModule() override;
 
     void onInit() override;
+    void onEnable() override;
     void onDisable() override;
     void onClientUpdate() override;
     bool onKeyEvent(int key, bool down) override;

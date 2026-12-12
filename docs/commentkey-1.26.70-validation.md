@@ -34,3 +34,21 @@ host tests. **Android compilation, on-device behavior, and real chat sending
 have not been tested.** In-game testing is required before claiming support.
 Use a private test world/server and avoid sensitive messages. If no sender is
 available, CommentKey will not consume bound keys or transmit messages.
+
+## Diagnosing a button that does nothing
+
+The Android build logs stage and failure messages under the logcat tag
+`BetterToolsCommentKey`. Logs do not include the message text or account data.
+After restarting the game, entering a world, enabling CommentKey and a slot,
+and pressing the button once, collect only this tag, for example:
+
+```sh
+adb logcat -s BetterToolsCommentKey:I '*:S'
+```
+
+`button: sender unavailable` requires the earlier compatibility messages from
+the same launch. `button: queued` without `queue: dispatching on client update`
+indicates the client-update callback did not drain the queue. `packet sender
+returned; delivery unconfirmed` confirms only that the native call returned,
+not that the server accepted or displayed the message. Do not share full logs
+without reviewing them for private information.

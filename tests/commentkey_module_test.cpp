@@ -8,6 +8,14 @@
 #include <unordered_map>
 #include <vector>
 
+#if defined(__ANDROID__)
+static std::vector<std::string> diagnostics;
+extern "C" int __android_log_write(int, const char* tag, const char* text) {
+    assert(std::string(tag) == "BetterToolsCommentKey");
+    diagnostics.emplace_back(text);
+    return 1;
+}
+#endif
 namespace bettertools::commentkey {
 std::function<void(const std::string&)> makeGameSender() { return {}; }
 }
@@ -39,6 +47,9 @@ int main() {
         auto& button = buttons.at("bettertools.CommentKey.Button1");
         assert(button.label == "hello");
         button.onEvent(button.buttonId, pl::modmenu::ButtonEvent::Click, 0);
+#if defined(__ANDROID__)
+        assert(diagnostics.back() == "button: sender unavailable");
+#endif
         assert(!module.onKeyEvent(30, true)); // No transport: must not consume input.
         module.onKeyEvent(30, false);
         module.setSender([&](const std::string& s) { messages.push_back(s); });
@@ -51,6 +62,9 @@ int main() {
         assert(messages.size() == 1);
         module.onClientUpdate();
         assert(messages.size() == 2 && messages[1] == "hello");
+#if defined(__ANDROID__)
+        assert(diagnostics.back() == "queue: dispatching on client update");
+#endif
         module.onKeyEvent(30, false);
         ModuleRegistry::get().setKeybindBlocked(true);
         assert(!module.onKeyEvent(31, true));
@@ -78,4 +92,7 @@ int main() {
         assert(messages.size() == current);
     }
     assert(buttons.empty());
+#if defined(__ANDROID__)
+    for (const auto& line : diagnostics) assert(line.find("hello") == std::string::npos);
+#endif
 }

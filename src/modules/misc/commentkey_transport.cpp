@@ -1,6 +1,7 @@
 #include "commentkey_transport.hpp"
 #include "commentkey_build_id.hpp"
 #include "commentkey_packet_layout.hpp"
+#include "commentkey_diagnostics.hpp"
 
 #include "core/GameHooks.hpp"
 #include <bettertools/memory/Signatures.hpp>
@@ -19,6 +20,8 @@ namespace {
 struct MinecraftImage {
     std::uintptr_t base = 0;
     bool supported = false;
+    bool found = false;
+    bool mappedNote = false;
 };
 
 int findMinecraft(dl_phdr_info* image, std::size_t, void* output) {
@@ -27,6 +30,7 @@ int findMinecraft(dl_phdr_info* image, std::size_t, void* output) {
     if (slash != std::string_view::npos) path.remove_prefix(slash + 1);
     if (path != "libminecraftpe.so") return 0;
     auto& result = *static_cast<MinecraftImage*>(output);
+    result.found = true;
     result.base = static_cast<std::uintptr_t>(image->dlpi_addr);
     // PT_NOTE is read only when the entire range is backed by a readable
     // PT_LOAD segment. Do not assume all program headers have memory mappings.
@@ -38,6 +42,7 @@ int findMinecraft(dl_phdr_info* image, std::size_t, void* output) {
             if (load.p_type != PT_LOAD || !(load.p_flags & PF_R) || note.p_vaddr < load.p_vaddr) continue;
             const auto delta = note.p_vaddr - load.p_vaddr;
             if (delta > load.p_memsz || note.p_memsz > load.p_memsz - delta) continue;
+            result.mappedNote = true;
             const auto* bytes = reinterpret_cast<const unsigned char*>(result.base + note.p_vaddr);
             if (bettertools::commentkey::hasSupportedBuildId(bytes, note.p_memsz)) {
                 result.supported = true;
@@ -61,7 +66,13 @@ struct Functions {
 Functions resolveSupportedFunctions() {
     MinecraftImage image;
     dl_iterate_phdr(findMinecraft, &image);
-    if (!image.supported) return {};
+    if (!image.supported) {
+        if (!image.found) bettertools::commentkey::diagnostic("compatibility: Minecraft library not found");
+        else if (!image.mappedNote) bettertools::commentkey::diagnostic("compatibility: build ID note not mapped");
+        else bettertools::commentkey::diagnostic("compatibility: build ID does not match");
+        return {};
+    }
+    bettertools::commentkey::diagnostic("compatibility: build ID matches");
     using bettertools::memory::resolve;
     using bettertools::memory::SignatureId;
     const auto create = resolve(SignatureId::MinecraftPacketsCreatePacket);
@@ -69,8 +80,16 @@ Functions resolveSupportedFunctions() {
     const auto send = resolve(SignatureId::LoopbackPacketSenderSendToServer);
     // Match both the build ID and the resolved function locations from the
     // supplied binary. Never call a coincidental signature on another build.
+    if (!create || !getSender || !send) {
+        bettertools::commentkey::diagnostic("compatibility: one or more signatures unresolved");
+        return {};
+    }
     if (create != image.base + 0xc343bb0 || getSender != image.base + 0x90c6e44 ||
-        send != image.base + 0xc39da04) return {};
+        send != image.base + 0xc39da04) {
+        bettertools::commentkey::diagnostic("compatibility: signature addresses do not match");
+        return {};
+    }
+    bettertools::commentkey::diagnostic("compatibility: signatures match");
     return {reinterpret_cast<CreatePacket>(create), reinterpret_cast<GetSender>(getSender),
             reinterpret_cast<SendToServer>(send)};
 }
@@ -85,17 +104,25 @@ std::function<void(const std::string&)> makeGameSender() {
     const auto functions = resolveSupportedFunctions();
     if (!functions.create || !functions.getSender || !functions.send) return {};
     return [functions](const std::string& text) {
-        if (text.empty() || text.size() > 256 || text.front() == '/') return;
+        if (text.empty() || text.size() > 256 || text.front() == '/') {
+            diagnostic("send: invalid message");
+            return;
+        }
         void* client = bettertools::core::gamehooks::clientInstance();
-        if (!client) return;
+        if (!client) { diagnostic("send: no client instance"); return; }
         void* sender = functions.getSender(client);
-        if (!sender) return;
+        if (!sender) { diagnostic("send: no packet sender"); return; }
         auto packet = functions.create(9);
-        if (!packet) return;
+        if (!packet) { diagnostic("send: packet creation failed"); return; }
         // The 0xf0-byte shared allocation contains the packet starting at +0x18,
         // leaving 0xd8 bytes. prepareChat checks the default variant first.
-        if (!packet12670::prepareChat(packet.get(), 0xd8, std::string{}, std::string{text})) return;
+        if (!packet12670::prepareChat(packet.get(), 0xd8, std::string{}, std::string{text})) {
+            diagnostic("send: unexpected packet layout");
+            return;
+        }
+        diagnostic("send: invoking packet sender");
         functions.send(sender, packet.get());
+        diagnostic("send: packet sender returned; delivery unconfirmed");
     };
 #else
     return {};
