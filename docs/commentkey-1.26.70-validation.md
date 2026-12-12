@@ -131,3 +131,24 @@ The second caller, `0xc5a1b14`, forwards its output via a different virtual call
 with additional arguments. Neither excerpt proves where manual client chat is
 sent. More disassembly alone has not established which packet fields differ in
 the user's failing device test.
+
+## Temporary consented on-device comparison
+
+For this investigation the user consented to a temporary hook on the validated
+`sendToServer` address. The hook is installed only on the verified build when
+CommentKey is enabled. While enabled it compares the packet vtable with the
+observed TextPacket vtable and logs only the type/variant and presence markers
+for selected fields, at most 64 packets per enable. It never reads or logs
+string contents, account IDs, string lengths, or raw bytes. `origin=commentkey`
+means a direct call from the module on that thread; `origin=other` does not
+prove a manual chat message. Fields `f38`, `f50`, `f68`, `first` and `second`
+are offsets/candidates, not confirmed identities. `absent`, `empty`, `present`
+and `unknown` are observations under the assumed Android libc++ layout.
+
+The hook forwards without changing packets. When CommentKey is disabled it no
+longer inspects or logs packets and remains installed as a pass-through until
+mod unload. Hooking an unverified native ABI carries crash and compatibility
+risk. Other sender implementations may bypass this hook, and no observation
+line is not proof that chat was not sent. Test only in a private world; if the
+game becomes unstable disable the mod and restart the game. The current
+experimental sender still does not establish message delivery.

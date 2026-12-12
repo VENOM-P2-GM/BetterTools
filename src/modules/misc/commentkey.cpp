@@ -31,7 +31,10 @@ CommentKeyModule::CommentKeyModule(Sender sender)
     hideInHudEditor = true;
 }
 
-CommentKeyModule::~CommentKeyModule() { unregisterButtons(); }
+CommentKeyModule::~CommentKeyModule() {
+    bettertools::commentkey::setObservationEnabled(false);
+    unregisterButtons();
+}
 void CommentKeyModule::onInit() {
     bool ready;
     {
@@ -44,8 +47,10 @@ void CommentKeyModule::onInit() {
 }
 void CommentKeyModule::onEnable() {
     bettertools::commentkey::diagnostic("module: enabled");
+    bettertools::commentkey::setObservationEnabled(true);
 }
 void CommentKeyModule::onDisable() {
+    bettertools::commentkey::setObservationEnabled(false);
     bettertools::commentkey::diagnostic("module: disabled; pending messages cleared");
     std::lock_guard lock(mMutex);
     mInput.clearHeldKeys();

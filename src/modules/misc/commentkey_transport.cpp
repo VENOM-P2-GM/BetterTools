@@ -2,10 +2,14 @@
 #include "commentkey_build_id.hpp"
 #include "commentkey_packet_layout.hpp"
 #include "commentkey_diagnostics.hpp"
+#include "commentkey_observer.hpp"
 
 #include "core/GameHooks.hpp"
 #include <bettertools/memory/Signatures.hpp>
 
+#include <atomic>
+#include <cstdio>
+#include <mutex>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -15,6 +19,7 @@
 
 #if defined(__ANDROID__) && defined(__aarch64__)
 #include <link.h>
+#include "core/memory/Hooks.hpp"
 
 namespace {
 struct MinecraftImage {
@@ -93,10 +98,110 @@ Functions resolveSupportedFunctions() {
     return {reinterpret_cast<CreatePacket>(create), reinterpret_cast<GetSender>(getSender),
             reinterpret_cast<SendToServer>(send)};
 }
+// Observation is gated by CommentKey enablement. The hook remains installed
+// as a pass-through when disabled to avoid repeatedly unpatching a hot network
+// function. It is removed on mod unload.
+std::mutex observationMutex;
+bettertools::hooks::Handle observationHook = nullptr;
+SendToServer originalSend = nullptr;
+std::atomic_bool observationEnabled{false};
+std::atomic_uint observationCount{0};
+std::atomic<std::uintptr_t> expectedTextVtable{0};
+thread_local bool ownSend = false;
+
+void observeSend(void* sender, void* packet) {
+    if (observationEnabled.load(std::memory_order_acquire) && packet &&
+        observationCount.load(std::memory_order_relaxed) < 64) {
+        bettertools::commentkey::observation::Fields fields;
+        // inspect() checks the TextPacket vptr before touching packet fields.
+        if (bettertools::commentkey::observation::inspect(
+                packet, 0xd8, expectedTextVtable.load(std::memory_order_acquire), fields)) {
+            const auto index = observationCount.fetch_add(1, std::memory_order_relaxed);
+            if (index < 64) {
+                using bettertools::commentkey::observation::name;
+                char log[256];
+                std::snprintf(log, sizeof(log),
+                    "observe: origin=%s type=%u variant=%u f38=%s f50=%s f68=%s first=%s second=%s",
+                    ownSend ? "commentkey" : "other", fields.type, fields.variant,
+                    name(fields.field38), name(fields.field50), name(fields.field68),
+                    name(fields.first), name(fields.second));
+                bettertools::commentkey::diagnostic(log);
+            }
+        }
+    }
+    // Do not mutate the packet, sender, or contents. This signature is still
+    // build-specific and the hook may not see other sender implementations.
+    SendToServer next = nullptr;
+    {
+        // Installation publishes the trampoline under this mutex.
+        std::lock_guard lock(observationMutex);
+        next = originalSend;
+    }
+    if (next) next(sender, packet);
+    else bettertools::commentkey::diagnostic("observation: original sender unavailable");
+}
+
+class OwnSendScope {
+public:
+    OwnSendScope() : previous(ownSend) { ownSend = true; }
+    ~OwnSendScope() { ownSend = previous; }
+private:
+    bool previous;
+};
 } // namespace
 #endif
 
 namespace bettertools::commentkey {
+void setObservationEnabled(bool enabled) {
+#if defined(__ANDROID__) && defined(__aarch64__)
+    if (!enabled) {
+        observationEnabled.store(false, std::memory_order_release);
+        return;
+    }
+    std::lock_guard lock(observationMutex);
+    if (!observationHook) {
+        const auto functions = resolveSupportedFunctions();
+        MinecraftImage image;
+        dl_iterate_phdr(findMinecraft, &image);
+        if (!functions.send || !image.supported) {
+            diagnostic("observation: unavailable on this build");
+            return;
+        }
+        expectedTextVtable.store(image.base + 0x13ccdd68, std::memory_order_release);
+        observationHook = bettertools::hooks::install(
+            reinterpret_cast<void*>(functions.send), reinterpret_cast<void*>(&observeSend),
+            reinterpret_cast<void**>(&originalSend));
+        if (!observationHook || !originalSend) {
+            if (observationHook) {
+                bettertools::hooks::remove(observationHook);
+                observationHook = nullptr;
+            }
+            expectedTextVtable.store(0, std::memory_order_release);
+            diagnostic("observation: hook installation failed");
+            return;
+        }
+    }
+    observationCount.store(0, std::memory_order_relaxed);
+    observationEnabled.store(true, std::memory_order_release);
+    diagnostic("observation: enabled; metadata only");
+#else
+    (void)enabled;
+#endif
+}
+
+void shutdownObservation() {
+#if defined(__ANDROID__) && defined(__aarch64__)
+    observationEnabled.store(false, std::memory_order_release);
+    std::lock_guard lock(observationMutex);
+    if (observationHook) {
+        bettertools::hooks::remove(observationHook);
+        observationHook = nullptr;
+    }
+    originalSend = nullptr;
+    expectedTextVtable.store(0, std::memory_order_release);
+#endif
+}
+
 std::function<void(const std::string&)> makeGameSender() {
 #if defined(__ANDROID__) && defined(__aarch64__)
     static_assert(sizeof(std::string) == 24 && alignof(std::string) <= 8,
@@ -121,6 +226,7 @@ std::function<void(const std::string&)> makeGameSender() {
             return;
         }
         diagnostic("send: invoking packet sender");
+        OwnSendScope ownScope;
         functions.send(sender, packet.get());
         diagnostic("send: packet sender returned; delivery unconfirmed");
     };

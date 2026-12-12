@@ -5,6 +5,7 @@
 #include "launcher/OverlayBridge.hpp"
 #include "launcher/ExternalButtonRefresh.hpp"
 #include "modules/ModuleRegistry.hpp"
+#include "modules/misc/commentkey_transport.hpp"
 #include "core/memory/Hooks.hpp"
 #include <bettertools/events/EventBus.hpp>
 #include <bettertools/memory/Signatures.hpp>
@@ -167,12 +168,14 @@ bool Runtime::enable(pl::mod::ModContext&) {
 
 bool Runtime::disable(pl::mod::ModContext&) {
     enabled.store(false, std::memory_order_release);
+    bettertools::commentkey::setObservationEnabled(false);
     bettertools::config::ConfigManager::get().flush();
     return true;
 }
 
 bool Runtime::unload(pl::mod::ModContext&) {
     enabled.store(false, std::memory_order_release);
+    bettertools::commentkey::shutdownObservation();
     bettertools::config::ConfigManager::get().flush();
     return true;
 }

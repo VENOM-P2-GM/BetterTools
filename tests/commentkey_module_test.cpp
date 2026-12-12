@@ -16,8 +16,10 @@ extern "C" int __android_log_write(int, const char* tag, const char* text) {
     return 1;
 }
 #endif
+static std::vector<bool> observationStates;
 namespace bettertools::commentkey {
 std::function<void(const std::string&)> makeGameSender() { return {}; }
+void setObservationEnabled(bool enabled) { observationStates.push_back(enabled); }
 }
 namespace {
 std::unordered_map<std::string, pl::modmenu::ButtonInfo> buttons;
@@ -35,6 +37,7 @@ int main() {
     {
         CommentKeyModule module;
         module.setMasterEnabled(true);
+        assert(!observationStates.empty() && observationStates.back());
         nlohmann::json config = {
             {"m_comment1", true}, {"m_comment1Text", "hello"},
             {"m_comment1Keybind", 30}, {"cooldownTime", 300},
@@ -86,6 +89,7 @@ int main() {
         module.onClientUpdate();
         assert(messages.size() == 2); // disabling discards pending sends
         module.setMasterEnabled(false);
+        assert(!observationStates.back());
         const auto current = messages.size();
         const auto& disabled = buttons.at("bettertools.CommentKey.Button1");
         disabled.onEvent(disabled.buttonId, pl::modmenu::ButtonEvent::Click, 0);
