@@ -98,3 +98,12 @@ multiple string-shaped inputs and delegates to `0xcd73730` with type value 1;
 it is a candidate authored-text factory, but its full ABI, argument semantics,
 and relationship to player chat have not been verified. Do not call it based
 on this static observation alone.
+
+The user subsequently confirmed that manually typed chat messages do appear in
+the same test environment. This establishes that ordinary chat works there,
+not why the CommentKey packet fails. In the supplied disassembly, the candidate
+at `0xcd73448` copies several string-like values, conditionally handles the
+object addressed by `x2` (including a flag at offset `0x18`), and passes type
+value 1 to `0xcd73730`. Its parameter types, field meanings, return ABI and
+caller context are not proven by this alone. The scan found nine direct calls
+to `0xcd73c80`; they must not be assumed to be normal player chat callers.
