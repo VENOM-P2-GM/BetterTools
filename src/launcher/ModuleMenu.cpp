@@ -65,7 +65,7 @@ static void onModuleConfigChanged(std::string_view module_id, std::string_view k
         j[safeKey] = safeValue;
     }
     mod->loadConfig(j);
-    if (module_id == "bettertools.Command Hotkey") {
+    if (module_id == "bettertools.Command Hotkey" || module_id == "bettertools.CommentKey") {
         bettertools::launcher::refreshExternalButtonsForModule(module_id);
     }
     bettertools::config::ConfigManager::get().save();
@@ -228,7 +228,13 @@ void registerModulesWithLauncher() {
                 entry.max_value = std::to_string(maxVal);
             } else if (v.is_string()) {
                 std::string str = v.get<std::string>();
-                if (str.find(',') != std::string::npos) {
+                if (std::string_view(mod->name) == "CommentKey" &&
+                    k.rfind("m_comment", 0) == 0 && k.ends_with("Text")) {
+                    // Chat messages remain free-form text even when they start
+                    // with '#' or contain commas (not colors or radio lists).
+                    entry.type = pl::modmenu::ConfigType::Text;
+                    entry.default_value = str;
+                } else if (str.find(',') != std::string::npos) {
                     entry.type = pl::modmenu::ConfigType::Radio;
                     size_t firstComma = str.find(',');
                     entry.default_value = str.substr(0, firstComma);

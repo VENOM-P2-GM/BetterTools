@@ -6,6 +6,7 @@
 #include "visual/hitrange.hpp"
 #include "misc/hitsound.hpp"
 #include "misc/commandhotkey.hpp"
+#include "misc/commentkey.hpp"
 #include "visual/wings.hpp"
 #include "visual/jumpcircle.hpp"
 #include "visual/damagecircle.hpp"
@@ -32,6 +33,10 @@ void ModuleRegistry::initialize() {
 
 void ModuleRegistry::onFrame() {
     for (auto* module : mView) if (module->enabled) module->onFrame();
+}
+
+void ModuleRegistry::onClientUpdate() {
+    for (auto* module : mView) if (module->enabled) module->onClientUpdate();
 }
 
 bool ModuleRegistry::onMouseEvent(int button, bool isDown) {
@@ -64,6 +69,7 @@ void registerAllModules() {
     registry.emplace<HitRangeModule>();
     registry.emplace<HitSoundModule>();
     registry.emplace<CommandHotkeyModule>();
+    registry.emplace<CommentKeyModule>();
     registry.emplace<WingsModule>();
     registry.emplace<JumpCircleModule>();
     registry.emplace<DamageCircleModule>();

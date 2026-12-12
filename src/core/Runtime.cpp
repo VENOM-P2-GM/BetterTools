@@ -90,6 +90,9 @@ void Runtime::wireEvents() {
         ModuleRegistry::get().onFrame();
         launcher::pollOverlayBridge();
     });
+    bus().subscribe<ClientInstanceUpdateEvent>([](auto&) {
+        ModuleRegistry::get().onClientUpdate();
+    });
     bus().subscribe<MouseInputEvent>([](auto& event) {
         if (ModuleRegistry::get().onMouseEvent(event.button, event.down)) event.cancel();
     });
