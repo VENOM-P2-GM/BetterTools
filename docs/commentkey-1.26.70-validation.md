@@ -168,3 +168,10 @@ obtained from another virtual call, whereas the diagnostic currently hooks the
 specific function at `0xc39da04`. The slot's identity and target have not been
 verified for the user's build and should not be hooked or called based on the
 slot number alone.
+
+The user confirmed that the device comparison was performed in a single-player
+world. Manual chat appearing in that world does not by itself demonstrate a
+remote-server path, nor does the unobserved manual message prove that the
+candidate virtual call is responsible. Cross-version SDK declarations describe
+`ClientInstanceScreenModel::sendChatMessage`, but the observed `0x9aed...`
+function has not been identified as that method for this build.
