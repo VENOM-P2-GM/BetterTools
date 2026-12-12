@@ -35,6 +35,10 @@ int main() {
     assert(pulseMultiplier(false, 1.0, 0.2f) == 1.0f);
     assert(pulseMultiplier(true, 1.0, 0.2f) >= 0.42f);
     assert(clampedOpacity(2.0f, 2.0f) == 1.0f);
+    assert(lineHalfWidth(2.0f) == 0.003f);
+    assert(lineHalfWidth(12.0f) == 0.018f);
+    assert(lineHalfWidth(100.0f) == lineHalfWidth(12.0f));
+    assert(lineHalfWidth(std::nanf("")) == lineHalfWidth(2.0f));
     assert(needsBlending(1.0f, true));
     assert(!needsBlending(1.0f, false));
 }

@@ -94,8 +94,8 @@ void renderBlockOutline(void* renderer, void* screenContext) {
     const auto faceBox = blockoutline::makeBlockBox(position, module->expansion);
     // Keep the wide ribbon outside the block's depth surface (and the game's
     // native selection box) to prevent z-fighting as thickness increases.
-    const float lineHalfWidth = module->lineThickness * 0.005f;
-    const float edgePadding = std::max(0.003f, lineHalfWidth + 0.003f);
+    const float lineHalfWidth = blockoutline::lineHalfWidth(module->lineThickness);
+    const float edgePadding = std::max(0.004f, lineHalfWidth + 0.003f);
     const auto edgeBox = blockoutline::makeBlockBox(position, module->expansion + edgePadding);
     const auto emit = [&](Vec3 point) {
         tessVertex(reinterpret_cast<void*>(tessellator), point.x - camera.x,
