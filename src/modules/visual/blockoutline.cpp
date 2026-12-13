@@ -53,16 +53,51 @@ void renderBlockOutline(void* renderer, void* screenContext) {
 
     auto* level = field<void*>(player, bettertools::sdk::offsets::Actor::mLevel);
     if (reinterpret_cast<std::uintptr_t>(level) < 0x1000) return;
-    const void* hit = getHitResult ? getHitResult(level) : nullptr;
-    if (!hit) hit = static_cast<bettertools::sdk::Level*>(level)->storedHitResult();
-    // HitResult type 0 is a block; type 1 is an entity. Do not leave a stale
-    // outline visible when the crosshair is over air, an actor, or a UI.
-    if (reinterpret_cast<std::uintptr_t>(hit) < 0x1000 ||
-        field<int>(hit, bettertools::sdk::offsets::HitResult::mType) != 0) return;
+    static void* cachedLevel = nullptr;
+    static BlockPos cachedPosition{};
+    static int cachedFacing = blockoutline::Up;
+    static Clock::time_point lastValidBlockHit{};
+    if (cachedLevel != level) {
+        cachedLevel = level;
+        lastValidBlockHit = {};
+    }
 
-    const BlockPos position = field<BlockPos>(hit, bettertools::sdk::offsets::HitResult::mBlockPos);
-    const int facing = field<int>(hit, bettertools::sdk::offsets::HitResult::mFacing);
-    if (!blockoutline::validFacing(facing)) return;
+    const auto readBlockHit = [&](const void* candidate, BlockPos& position, int& facing) {
+        if (reinterpret_cast<std::uintptr_t>(candidate) < 0x1000 ||
+            field<int>(candidate, bettertools::sdk::offsets::HitResult::mType) != 0) return false;
+        const auto candidatePosition = field<BlockPos>(candidate, bettertools::sdk::offsets::HitResult::mBlockPos);
+        const int candidateFacing = field<int>(candidate, bettertools::sdk::offsets::HitResult::mFacing);
+        if (!blockoutline::validFacing(candidateFacing)) return false;
+        position = candidatePosition;
+        facing = candidateFacing;
+        return true;
+    };
+
+    BlockPos position{};
+    int facing = blockoutline::Up;
+    bool hasBlockHit = readBlockHit(getHitResult ? getHitResult(level) : nullptr, position, facing);
+    // The native accessor can briefly expose an in-between hit result while
+    // the crosshair target is being refreshed. Try the Level-owned snapshot
+    // before treating that transient state as a miss.
+    if (!hasBlockHit) {
+        hasBlockHit = readBlockHit(static_cast<bettertools::sdk::Level*>(level)->storedHitResult(),
+                                   position, facing);
+    }
+
+    const auto now = Clock::now();
+    constexpr auto kHitResultGrace = std::chrono::milliseconds(120);
+    if (hasBlockHit) {
+        cachedPosition = position;
+        cachedFacing = facing;
+        lastValidBlockHit = now;
+    } else if (lastValidBlockHit != Clock::time_point{} && now - lastValidBlockHit < kHitResultGrace) {
+        // Hide only after a short grace period so a single missing hit-test
+        // frame does not make the block outline blink.
+        position = cachedPosition;
+        facing = cachedFacing;
+    } else {
+        return;
+    }
 
     const auto screen = reinterpret_cast<std::uintptr_t>(screenContext);
     const auto tessellator = *reinterpret_cast<std::uintptr_t*>(screen + ScreenContext::mTessellator);
