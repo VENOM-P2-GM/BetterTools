@@ -73,6 +73,36 @@ inline constexpr std::array<Edge, 12> boxEdges(const Box& box) {
     }};
 }
 
+// Turn each outline edge into a true rectangular 3D rail. A short overlap at
+// the ends joins the rails at block corners without camera-facing billboards.
+inline Box edgeBeam(const Edge& edge, float halfWidth) {
+    const float dx = std::fabs(edge.to.x - edge.from.x);
+    const float dy = std::fabs(edge.to.y - edge.from.y);
+    const float dz = std::fabs(edge.to.z - edge.from.z);
+    const Vec3 center{(edge.from.x + edge.to.x) * 0.5f,
+                      (edge.from.y + edge.to.y) * 0.5f,
+                      (edge.from.z + edge.to.z) * 0.5f};
+    if (dx >= dy && dx >= dz) {
+        return {{std::min(edge.from.x, edge.to.x) - halfWidth, center.y - halfWidth, center.z - halfWidth},
+                {std::max(edge.from.x, edge.to.x) + halfWidth, center.y + halfWidth, center.z + halfWidth}};
+    }
+    if (dy >= dz) {
+        return {{center.x - halfWidth, std::min(edge.from.y, edge.to.y) - halfWidth, center.z - halfWidth},
+                {center.x + halfWidth, std::max(edge.from.y, edge.to.y) + halfWidth, center.z + halfWidth}};
+    }
+    return {{center.x - halfWidth, center.y - halfWidth, std::min(edge.from.z, edge.to.z) - halfWidth},
+            {center.x + halfWidth, center.y + halfWidth, std::max(edge.from.z, edge.to.z) + halfWidth}};
+}
+
+inline std::array<Box, 12> edgeBeams(const Box& box, float halfWidth) {
+    const auto edges = boxEdges(box);
+    std::array<Box, 12> beams{};
+    for (std::size_t index = 0; index < edges.size(); ++index) {
+        beams[index] = edgeBeam(edges[index], halfWidth);
+    }
+    return beams;
+}
+
 inline constexpr Face boxFace(const Box& box, int facing) {
     const Vec3& mn = box.min;
     const Vec3& mx = box.max;
@@ -157,6 +187,13 @@ inline float pulseMultiplier(bool pulse, double seconds, float speed) {
     const double safeSpeed = static_cast<double>(std::clamp(speed, 0.05f, 1.0f));
     const float wave = static_cast<float>((std::sin(seconds * safeSpeed * kTau) + 1.0) * 0.5);
     return 0.42f + 0.58f * wave;
+}
+
+// Thickness is converted to a compact world-space ribbon width. Keeping the
+// factor small avoids oversized slab-like edges at high UI slider values.
+inline float lineHalfWidth(float thickness) {
+    const float safeThickness = std::isfinite(thickness) ? thickness : 2.0f;
+    return std::clamp(safeThickness, 0.5f, 12.0f) * 0.0015f;
 }
 
 inline float clampedOpacity(float opacity, float multiplier = 1.0f) {
