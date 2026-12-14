@@ -156,42 +156,18 @@ void renderBlockOutline(void* renderer, void* screenContext) {
 
     if (module->showOutline) {
         alignas(8) char outlineMeshData[OverlayMesh::RenderMeshDataSize]{};
-        const auto edges = blockoutline::boxEdges(edgeBox);
-        const bool thick = module->lineThickness > 1.0f;
-        tessBegin(reinterpret_cast<void*>(tessellator), nullptr, thick ? 1 : 4,
-                  static_cast<int>(edges.size() * (thick ? 8 : 2)), 0);
+        const auto beams = blockoutline::edgeBeams(edgeBox, lineHalfWidth);
+        constexpr std::size_t kVerticesPerBeam = 6 * 8; // six quad faces, both windings
+        tessBegin(reinterpret_cast<void*>(tessellator), nullptr, 1,
+                  static_cast<int>(beams.size() * kVerticesPerBeam), 0);
         setColor(edgeColor);
-        for (const auto& edge : edges) {
-            if (thick) {
-                const auto halfWidth = lineHalfWidth;
-                // Mode 1 consumes independent quads. Emit both windings for
-                // each camera-facing ribbon, matching the other world overlays.
-                const Vec3 midpoint{(edge.from.x + edge.to.x) * 0.5f,
-                                    (edge.from.y + edge.to.y) * 0.5f,
-                                    (edge.from.z + edge.to.z) * 0.5f};
-                Vec3 side{edge.to.x - edge.from.x, edge.to.y - edge.from.y,
-                          edge.to.z - edge.from.z};
-                const float length = std::sqrt(side.x * side.x + side.y * side.y + side.z * side.z);
-                if (length <= 0.0001f) continue;
-                side = {side.x / length, side.y / length, side.z / length};
-                Vec3 view{camera.x - midpoint.x, camera.y - midpoint.y, camera.z - midpoint.z};
-                const float viewLength = std::sqrt(view.x * view.x + view.y * view.y + view.z * view.z);
-                if (viewLength > 0.0001f) view = {view.x / viewLength, view.y / viewLength, view.z / viewLength};
-                Vec3 normal{side.y * view.z - side.z * view.y,
-                            side.z * view.x - side.x * view.z,
-                            side.x * view.y - side.y * view.x};
-                const float normalLength = std::sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z);
-                if (normalLength <= 0.0001f) normal = {0.0f, 1.0f, 0.0f};
-                else normal = {normal.x / normalLength, normal.y / normalLength, normal.z / normalLength};
-                const Vec3 offset{normal.x * halfWidth, normal.y * halfWidth, normal.z * halfWidth};
-                const Vec3 a{edge.from.x + offset.x, edge.from.y + offset.y, edge.from.z + offset.z};
-                const Vec3 b{edge.from.x - offset.x, edge.from.y - offset.y, edge.from.z - offset.z};
-                const Vec3 c{edge.to.x - offset.x, edge.to.y - offset.y, edge.to.z - offset.z};
-                const Vec3 d{edge.to.x + offset.x, edge.to.y + offset.y, edge.to.z + offset.z};
-                emit(a); emit(b); emit(c); emit(d);
-                emit(d); emit(c); emit(b); emit(a);
-            } else {
-                emit(edge.from); emit(edge.to);
+        for (const auto& beam : beams) {
+            for (const auto& face : blockoutline::boxFaces(beam)) {
+                // Each outline rail is a closed, volumetric rectangular prism,
+                // not a camera-facing ribbon. Double-sided quads avoid relying
+                // on the game's current face-culling state.
+                emit(face[0]); emit(face[1]); emit(face[2]); emit(face[3]);
+                emit(face[3]); emit(face[2]); emit(face[1]); emit(face[0]);
             }
         }
         renderMesh(screenContext, reinterpret_cast<void*>(tessellator), material, outlineMeshData);

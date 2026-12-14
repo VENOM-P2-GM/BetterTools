@@ -11,6 +11,15 @@ int main() {
     const auto edges = boxEdges(box);
     assert(edges.size() == 12);
     assert(edges[0].from.x == box.min.x && edges[0].to.x == box.max.x);
+    const auto beams = edgeBeams(box, 0.1f);
+    assert(beams.size() == 12);
+    assert(std::abs(beams[0].min.x - (box.min.x - 0.1f)) < 1e-6f);
+    assert(std::abs(beams[0].max.x - (box.max.x + 0.1f)) < 1e-6f);
+    for (const auto& beam : beams) {
+        assert(beam.min.x < beam.max.x);
+        assert(beam.min.y < beam.max.y);
+        assert(beam.min.z < beam.max.z);
+    }
 
     for (int facing = Down; facing <= East; ++facing) {
         assert(validFacing(facing));
