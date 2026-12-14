@@ -83,7 +83,7 @@ Do not use LeviLauncher or BetterTools to violate Mojang or Microsoft's user agr
 
 ## Credits & Acknowledgements
 
-BetterTools is made by [RadiantByte](https://github.com/RadiantByte).
+BetterTools is maintained and packaged by **VENOM P2 GM**. Original project credit: [RadiantByte](https://github.com/RadiantByte).
 
 Special thanks to [dreamguxiang](https://github.com/dreamguxiang) for helping make this mod possible.
 
