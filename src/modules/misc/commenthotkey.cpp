@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <malloc.h>
 #include <memory>
 #include <new>
 #include <string>
@@ -658,7 +659,13 @@ void dumpTextPacketLayout() {
     }
     // Absolute offsets from the packet pointer, which is the frame the receive
     // handler uses, so the dump lines up with a disassembly of it.
-    const auto* bytes = reinterpret_cast<const unsigned char*>(packet.get());
+    auto* packetPtr = packet.get();
+    const auto* bytes = reinterpret_cast<const unsigned char*>(packetPtr);
+    // The allocator's usable size bounds the object: anything past it belongs to
+    // the next allocation, not to the packet, so it decides how far the layout
+    // can reach.
+    logger().debug("CommentHotkey: allocation usable size 0x{:x}",
+                   static_cast<std::size_t>(malloc_usable_size(packetPtr)));
     logger().debug("CommentHotkey: TextPacket dump from the packet pointer:");
     for (std::size_t base = 0; base < 0x140; base += 16) {
         std::string row;
@@ -669,6 +676,18 @@ void dumpTextPacketLayout() {
             row += ' ';
         }
         logger().debug("CommentHotkey:   +0x{:03x}: {}", base, row);
+    }
+
+    // These three are the slots the packet destructor frees as strings, so a
+    // std::string written here is torn down correctly even if the field name is
+    // still unknown.
+    logger().debug("CommentHotkey: destructor-proven string slots (cap word, data pointer):");
+    for (const std::size_t off : {std::size_t{0x38}, std::size_t{0x50}, std::size_t{0x68}}) {
+        std::uint64_t cap = 0;
+        std::uint64_t data = 0;
+        std::memcpy(&cap, bytes + off, sizeof(cap));
+        std::memcpy(&data, bytes + off + 0x10, sizeof(data));
+        logger().debug("CommentHotkey:   +0x{:03x} cap=0x{:x} data=0x{:x}", off, cap, data);
     }
 
     logger().debug("CommentHotkey: decode (qword at offset -> what it looks like):");
