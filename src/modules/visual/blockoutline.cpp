@@ -142,8 +142,8 @@ void renderBlockOutline(void* renderer, void* screenContext) {
                   ((color >> 24) & 0xFFu) / 255.0f);
     };
 
-    alignas(8) char meshData[OverlayMesh::RenderMeshDataSize]{};
     if (module->showFace && !module->outlineOnly && ((fillColor >> 24) & 0xFFu) != 0) {
+        alignas(8) char faceMeshData[OverlayMesh::RenderMeshDataSize]{};
         const auto face = blockoutline::boxFace(faceBox, facing);
         // Tessellator primitive 1 is a quad (not a triangle list). Emit a
         // reversed copy as well so the face stays visible from either side.
@@ -151,10 +151,11 @@ void renderBlockOutline(void* renderer, void* screenContext) {
         setColor(fillColor);
         emit(face[0]); emit(face[1]); emit(face[2]); emit(face[3]);
         emit(face[3]); emit(face[2]); emit(face[1]); emit(face[0]);
-        renderMesh(screenContext, reinterpret_cast<void*>(tessellator), material, meshData);
+        renderMesh(screenContext, reinterpret_cast<void*>(tessellator), material, faceMeshData);
     }
 
     if (module->showOutline) {
+        alignas(8) char outlineMeshData[OverlayMesh::RenderMeshDataSize]{};
         const auto edges = blockoutline::boxEdges(edgeBox);
         const bool thick = module->lineThickness > 1.0f;
         tessBegin(reinterpret_cast<void*>(tessellator), nullptr, thick ? 1 : 4,
@@ -193,7 +194,7 @@ void renderBlockOutline(void* renderer, void* screenContext) {
                 emit(edge.from); emit(edge.to);
             }
         }
-        renderMesh(screenContext, reinterpret_cast<void*>(tessellator), material, meshData);
+        renderMesh(screenContext, reinterpret_cast<void*>(tessellator), material, outlineMeshData);
     }
 }
 
