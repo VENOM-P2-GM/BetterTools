@@ -237,14 +237,7 @@ void CommentHotkeyModule::onFrame() {
         if (m_pendingComments.empty()) return;
         pending.swap(m_pendingComments);
     }
-    bool sendAsMe = false;
-    bool useTextPacket = false;
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        sendAsMe = m_sendAsMe;
-        useTextPacket = m_useTextPacket;
-    }
-    for (const auto& text : pending) sendChatMessage(text, sendAsMe, useTextPacket);
+    for (const auto& text : pending) sendChatMessage(text);
 }
 
 void CommentHotkeyModule::queueComment(const std::string& text) {
@@ -429,21 +422,11 @@ void CommentHotkeyModule::loadConfig(const nlohmann::json& j) {
     if (j.contains("cooldownTime") && j["cooldownTime"].is_number_integer())
         cooldown = std::clamp(j["cooldownTime"].get<int>(), 0, 60000);
 
-    bool sendAsMe = m_sendAsMe;
-    if (j.contains("m_sendAsMe") && j["m_sendAsMe"].is_boolean())
-        sendAsMe = j["m_sendAsMe"].get<bool>();
-
-    bool useTextPacket = m_useTextPacket;
-    if (j.contains("m_useTextPacket") && j["m_useTextPacket"].is_boolean())
-        useTextPacket = j["m_useTextPacket"].get<bool>();
-
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_buttonScale = scale;
         m_buttonOpacity = opacity;
         m_cooldownMs = cooldown;
-        m_sendAsMe = sendAsMe;
-        m_useTextPacket = useTextPacket;
         applyDefaultCommentsLocked();
 
         for (std::size_t i = 0; i < MaxComments; ++i) {
@@ -517,8 +500,6 @@ void CommentHotkeyModule::saveConfig(nlohmann::json& j) {
     j["cooldownTime"] = m_cooldownMs;
     j["m_buttonScale"] = m_buttonScale;
     j["m_buttonOpacity"] = m_buttonOpacity;
-    j["m_sendAsMe"] = m_sendAsMe;
-    j["m_useTextPacket"] = m_useTextPacket;
 
     // Always emit every slot with its full key set so the menu registers the
     // fields at startup; a disabled slot emits defaults that take effect as
@@ -555,7 +536,6 @@ namespace {
 // closes the connection when a modern client sends chat through the old
 // packet instead of dropping the message.
 constexpr int kTextPacketId = 9;
-constexpr int kCommandRequestPacketId = 77;
 
 // The game reports its version in several shapes: "1.26.70", "v26.70",
 // "1.26.70.3". Only the first numeric groups are meaningful, and a build that
@@ -610,20 +590,6 @@ bool versionAtLeast(int major, int minor, int patch) {
 // ChatPacket payload handling. The layout lives in
 // bettertools::sdk::offsets::ChatPacketPayload; it is validated at runtime
 // because a wrong guess would otherwise be written straight into the packet.
-
-// A local world runs the client and the server in one process, so the packet
-// sender is the LoopbackPacketSender and the sendToServer that was resolved by
-// signature sits in its vtable. A remote world talks to the server through the
-// network handler, whose vtable does not carry that function.
-bool senderIsLoopback(void* sender) {
-    if (!sender || !g_sendToServer) return false;
-    const auto* vptr = *reinterpret_cast<std::uintptr_t* const*>(sender);
-    if (!vptr) return false;
-    const auto target = reinterpret_cast<std::uintptr_t>(g_sendToServer);
-    for (std::size_t slot = 0; slot < 48; ++slot)
-        if (vptr[slot] == target) return true;
-    return false;
-}
 
 // Builds a 1.26.70 chat TextPacket. The body is one variant
 // oneOf<MessageOnly, AuthorAndMessage, MessageAndParams>; alternative 1 is the
@@ -741,33 +707,7 @@ void dumpTextPacketLayout() {
 
 } // namespace
 
-void CommentHotkeyModule::sendMeCommand(const std::string& text, void* sender) {
-    std::shared_ptr<void> packet = g_createPacket(kCommandRequestPacketId);
-    if (!packet) {
-        logger().error("CommentHotkey: CommandRequestPacket allocation failed");
-        return;
-    }
-
-    const std::uintptr_t payload = reinterpret_cast<std::uintptr_t>(packet.get()) +
-                                   bettertools::sdk::offsets::Packet::Size;
-
-    namespace CommandPayload = bettertools::sdk::offsets::CommandRequestPacketPayload;
-    const std::string command = "/me " + text;
-    *reinterpret_cast<std::string*>(payload + CommandPayload::mCommand) = command;
-
-    // CommandOriginType::Player, sent like the vanilla client sends chat
-    // commands, with the internal source flag the command hotkey also sets.
-    *reinterpret_cast<std::uint8_t*>(
-        payload + CommandPayload::mOrigin + bettertools::sdk::offsets::CommandOriginData::mType) = 0;
-    *reinterpret_cast<bool*>(payload + CommandPayload::mInternalSource) = true;
-
-    logger().debug("CommentHotkey: /me command '{}' ({} byte(s))", command, command.size());
-    g_sendToServer(sender, packet.get());
-    logger().debug("CommentHotkey: /me send returned");
-}
-
-void CommentHotkeyModule::sendChatMessage(const std::string& text, bool sendAsMe,
-                                          bool useTextPacket) {
+void CommentHotkeyModule::sendChatMessage(const std::string& text) {
     if (text.empty()) return;
     if (!resolvePacketFunctions()) {
         logger().warn("CommentHotkey: packet functions unavailable");
@@ -801,25 +741,12 @@ void CommentHotkeyModule::sendChatMessage(const std::string& text, bool sendAsMe
         return;
     }
 
-    // The transport follows the world, not a toggle. "/me" is a command, and a
-    // third-party server answers it with "Unknown command"; a player chat
-    // message is a packet, and in a local world the loopback path is the one
-    // that carries "/me" without any server command registry involved. So a
-    // local world uses the command, a remote world uses the chat packet, and
-    // the toggle only forces the packet where the command would work.
-    const bool localWorld = senderIsLoopback(sender);
-    if (sendAsMe && !useTextPacket && localWorld) {
-        logger().debug("CommentHotkey: transport '/me' (local world, command packet)");
-        sendMeCommand(text, sender);
-        return;
-    }
-    if (sendAsMe && localWorld) {
-        logger().debug("CommentHotkey: 'Use Text Packet' overrides /me in this world");
-    }
-
-    // Unsigned ChatPacket(361) was tried here and is dropped by the managed
-    // chat policy on the device, twice, so the chat packet below is the only
-    // form the game itself sends to a server that never enabled signing.
+    // One transport only: a chat message, never "/me". "/me" is a command, and
+    // a server without that command answers "Unknown command. Sorry!" instead
+    // of showing the comment, which is worse than a message that may be
+    // dropped. Unsigned ChatPacket(361) was tried here too and is dropped by
+    // the managed chat policy, so TextPacket(9) is what the game itself sends
+    // to a server that never enabled signing.
 
     if (versionAtLeast(1, 26, 70)) {
         std::shared_ptr<void> modern = g_createPacket(kTextPacketId);
@@ -832,8 +759,7 @@ void CommentHotkeyModule::sendChatMessage(const std::string& text, bool sendAsMe
         if (!fillTextPacket12670(modern.get(), std::string(), text)) {
             dumpTextPacketLayout();
             logger().warn(
-                "CommentHotkey: TextPacket(9) not filled on {}; nothing sent. "
-                "'Send As Me' still works in a local world.",
+                "CommentHotkey: TextPacket(9) not filled on {}; nothing sent.",
                 bettertools::core::gamehooks::gameVersion());
             return;
         }

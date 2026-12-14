@@ -25,22 +25,17 @@
 // therefore queued and drained from onFrame() instead of touching the network
 // stack directly from the click handler.
 //
-// Chat transport: 1.26.70 moved player chat to ChatPacket (id 361, Mojang
-// Managed Chat) and a modern server closes the connection when chat arrives as
-// a legacy TextPacket. The module therefore sends an unsigned ChatPacket on
-// 1.26.70+ (same shape a client uses when the chat service is unreachable) and
-// keeps TextPacket for older builds. The ChatPacket layout is validated before
-// it is written; on any mismatch the module falls back to TextPacket instead of
-// writing into an unknown structure.
+// Chat transport: one path, TextPacket(9), the packet the game itself sends to
+// a server that does not run the signed chat service. Nothing here produces a
+// command: "/me" is not sent, because a server without that command answers
+// "Unknown command. Sorry!" instead of showing the comment. Signed chat
+// (ChatPacket 361) needs the Mojang chat service and is dropped when forged, so
+// it is not attempted either.
 //
 // Config keys (written by saveConfig, read by loadConfig):
 //   cooldownTime       minimum delay between keyboard-triggered comments (ms)
 //   m_buttonScale      uniform multiplier applied to every button
 //   m_buttonOpacity    opacity baked into the SVG frame and label alpha
-//   m_sendAsMe         send comments as "/me <text>" (default) instead of a chat packet
-//   m_useTextPacket    with m_sendAsMe off, send the legacy TextPacket(9) even on
-//                      1.26.70+ (the packet vanilla still uses for servers that
-//                      do not run the signed chat service)
 //   m_commentN         slot toggle
 //   m_commentNText     the chat message
 //   m_commentNKeybind  Android key code (0 = no keyboard binding)
@@ -91,10 +86,8 @@ private:
 
     // Sends one comment as chat. chat must run on the game thread: it touches
     // the packet factory and the network stack.
-    static void sendChatMessage(const std::string& text, bool sendAsMe,
-                                bool useTextPacket);
+    static void sendChatMessage(const std::string& text);
     // "/me" goes through a command packet, which needs no chat signature.
-    static void sendMeCommand(const std::string& text, void* sender);
 
     // Guarded by m_mutex: the menu callback that edits comments can run on a
     // different thread than the game's key hook.
@@ -118,17 +111,4 @@ private:
     float m_buttonScale = 1.0f;
     float m_buttonOpacity = 0.85f;
 
-    // 1.26.70+ player chat is signed by the Mojang chat service. A packet built
-    // by a mod stays unsigned, and receivers drop unsigned chat on policy, so
-    // the message never shows. "/me" reaches chat through a command packet that
-    // needs no signature and is available to every player (permission level 0),
-    // so it is the default transport; switch the toggle off to send raw chat
-    // packets instead (works on builds/servers that accept unsigned chat).
-    bool m_sendAsMe = true;
-
-    // 1.26.70+ clients normally build ChatPacket(361) for player chat, but that
-    // packet is only accepted on a managed-chat session; a third-party server
-    // still expects the legacy TextPacket(9). Switching this on keeps the old
-    // packet on new builds, which is what makes comments work on servers.
-    bool m_useTextPacket = false;
 };
