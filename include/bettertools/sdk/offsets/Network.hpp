@@ -66,20 +66,28 @@ inline constexpr std::size_t mEntriesEnd = 0x38;
 //
 // So on this build: type byte at payload +0x00, author +0x60, message +0x78,
 // index +0x98 (absolute 0xc8, confirmed twice).
-// TextPacket body for 1.26.70. The packet stores
-//   std::variant<MessageOnly, AuthorAndMessage> mBody;   // index at +0x98
-// MessageOnly owns a single string; AuthorAndMessage owns two, author then
-// message, over the *same* storage - writing the author into the MessageOnly
-// string's slot and the message after it is what switches alternatives.
-// TextPacketType sits at +0x58, immediately before the storage, and must agree
-// with the alternative or the serializer writes one body under another type.
+// TextPacket body for 1.26.70.
+//
+// The variant index is the one offset three independent probes agree on: the
+// destructor reads it at +0xc8 from the packet, i.e. payload +0x98, and the
+// libc++ variant machinery reads it at +0x98 from the body. The variant owns
+// two strings in its first alternative and one in its second, so a 0x30 body
+// puts the storage at +0x68 - 0x68 + 0x30 is exactly where the index sits.
+// The three plain strings the destructor also tears down are at +0x08, +0x20
+// and +0x38, the bool the receive handler tests follows the third at +0x50,
+// and TextPacketType sits at +0x58, right before the body.
+//
+// MessageOnly owns one string at +0x68; AuthorAndMessage owns two over the
+// same storage, author at +0x68 and message at +0x80.
 namespace TextPacketPayload12670 {
 inline constexpr std::size_t mType = 0x58;                // uint8, 1 == Chat
-inline constexpr std::size_t mBody = 0x60;                // start of variant storage
-inline constexpr std::size_t mAuthor = 0x60;              // std::string, alt 1
-inline constexpr std::size_t mMessage = 0x78;             // std::string, alt 1
-inline constexpr std::size_t mMessageOnlyMessage = 0x60;  // std::string, alt 0
+inline constexpr std::size_t mBody = 0x68;                // start of variant storage
+inline constexpr std::size_t mAuthor = 0x68;              // std::string, alt 1
+inline constexpr std::size_t mMessage = 0x80;             // std::string, alt 1
+inline constexpr std::size_t mMessageOnlyMessage = 0x68;  // std::string, alt 0
 inline constexpr std::size_t mVariantIndex = 0x98;        // uint32, 1 == AuthorAndMessage
+inline constexpr std::size_t mFilteredMessageString = 0x38;
+inline constexpr std::size_t mFilteredMessage = 0x50;     // bool
 inline constexpr std::size_t StringSize = 24;
 }
 
