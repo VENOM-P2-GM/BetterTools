@@ -874,7 +874,7 @@ def _version_boundary_ok(blob: bytes, start: int, end: int) -> bool:
     return prev in delimiters or nxt in delimiters + (44, 59)  # , ;
 
 
-def find_version_candidates(elf: ElfFile, top: int = 10) -> list[dict]:
+def _version_counts(elf: ElfFile) -> tuple[collections.Counter, dict[bytes, int]]:
     counts: collections.Counter = collections.Counter()
     first_off: dict[bytes, int] = {}
     # Prefer the .rodata sections when the ELF still carries section
@@ -902,17 +902,46 @@ def find_version_candidates(elf: ElfFile, top: int = 10) -> list[dict]:
             ver = m.group(0)
             counts[ver] += 1
             first_off.setdefault(ver, base_off + m.start())
-    out: list[dict] = []
-    for ver, count in counts.most_common(top):
-        off = first_off[ver]
-        start = max(0, off - 24)
-        end = min(elf.size, off + len(ver) + 24)
-        context = bytes(elf.mm[start:end])
-        printable = "".join(chr(c) if 32 <= c < 127 else "." for c in context)
-        out.append({"version": ver.decode(), "count": count,
-                    "file_offset": off, "va": elf.offset_to_va(off),
-                    "context": printable})
-    return out
+    return counts, first_off
+
+
+def _candidate_entry(elf: ElfFile, ver: bytes, count: int, off: int) -> dict:
+    start = max(0, off - 24)
+    end = min(elf.size, off + len(ver) + 24)
+    context = bytes(elf.mm[start:end])
+    printable = "".join(chr(c) if 32 <= c < 127 else "." for c in context)
+    return {"version": ver.decode(), "count": count,
+            "file_offset": off, "va": elf.offset_to_va(off),
+            "context": printable}
+
+
+def find_version_candidates(elf: ElfFile, top: int = 10) -> list[dict]:
+    counts, first_off = _version_counts(elf)
+    return [_candidate_entry(elf, ver, count, first_off[ver])
+            for ver, count in counts.most_common(top)]
+
+
+def _is_bedrock_version(ver: bytes) -> bool:
+    """True for Bedrock-shaped versions: 1.<10..99>.<0..999>[.<0..99>].
+
+    The generic candidate list is dominated by OpenSSL OID strings
+    (2.16.840.1..., 1.2.840.113549...) on a real libminecraftpe.so run;
+    this filter surfaces the actual game version shape instead.
+    """
+    try:
+        parts = [int(p) for p in ver.decode("ascii").split(".")]
+    except (UnicodeDecodeError, ValueError):
+        return False
+    return (len(parts) in (3, 4) and parts[0] == 1 and 10 <= parts[1] <= 99
+            and parts[2] <= 999 and (len(parts) == 3 or parts[3] <= 99))
+
+
+def find_bedrock_version_candidates(elf: ElfFile, top: int = 5) -> list[dict]:
+    counts, first_off = _version_counts(elf)
+    filtered = [(ver, count) for ver, count in counts.most_common()
+                if _is_bedrock_version(ver)]
+    return [_candidate_entry(elf, ver, count, first_off[ver])
+            for ver, count in filtered[:top]]
 
 
 _TOKEN_SPLIT_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
@@ -1089,7 +1118,8 @@ def hexv(value: int | None) -> str:
 
 def build_report(meta: dict, results: list[SigResult],
                  version_candidates: list[dict],
-                 offsets_summary: dict) -> str:
+                 offsets_summary: dict,
+                 bedrock_version_candidates: list[dict] | None = None) -> str:
     counts = collections.Counter(r.status for r in results)
     lines: list[str] = []
     lines.append("# BetterTools signature / offset update report")
@@ -1116,6 +1146,18 @@ def build_report(meta: dict, results: list[SigResult],
                          f"{hexv(cand['va'])} | `{cand['context']}` |")
     else:
         lines.append("No version-like strings found in non-executable segments.")
+    if bedrock_version_candidates:
+        lines.append("")
+        lines.append("### Likely Minecraft Bedrock version (1.x.y[.z] shaped)")
+        lines.append("")
+        lines.append("Filtered from the generic list above, which is otherwise "
+                     "dominated by OpenSSL OID strings.")
+        lines.append("")
+        lines.append("| version | occurrences | VA | context |")
+        lines.append("|---|---|---|---|")
+        for cand in bedrock_version_candidates:
+            lines.append(f"| {cand['version']} | {cand['count']} | "
+                         f"{hexv(cand['va'])} | `{cand['context']}` |")
     lines.append("")
     lines.append("## Signature summary")
     lines.append("")
@@ -1373,6 +1415,7 @@ def main(argv: list[str] | None = None) -> int:
         # ---- version + dynsym hints --------------------------------------
         print("Scanning version strings ...")
         version_candidates = find_version_candidates(elf)
+        bedrock_version_candidates = find_bedrock_version_candidates(elf)
 
         dynsym_map: dict[str, list[dict]] = {}
         if not args.skip_dynsym:
@@ -1409,7 +1452,8 @@ def main(argv: list[str] | None = None) -> int:
         elif not replacements:
             print("No patterns needed updating; Signatures.updated.cpp not written")
 
-        report = build_report(meta, results, version_candidates, offsets_summary)
+        report = build_report(meta, results, version_candidates, offsets_summary,
+                              bedrock_version_candidates)
         if dynsym_map:
             report += "\n## Dynamic symbol hints for unresolved signatures\n\n"
             report += ("Symbols from .dynsym whose names contain signature-id "
@@ -1431,6 +1475,7 @@ def main(argv: list[str] | None = None) -> int:
             "schema": 1,
             "meta": meta,
             "version_candidates": version_candidates,
+            "bedrock_version_candidates": bedrock_version_candidates,
             "signature_counts": dict(counts),
             "signatures": [r.as_dict() for r in results],
             "dynsym_hints": dynsym_map,

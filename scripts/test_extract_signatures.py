@@ -115,7 +115,8 @@ def build_synthetic_elf(path: Path) -> dict[str, int]:
     text += b"\x00Version: 1.26.66.02\x00"
     assert len(text) <= RODATA_OFF - TEXT_OFF, "synthetic text overflows its segment"
 
-    rodata = (b"1.26.66.02\x00" * 3) + b"MinecraftPE 1.26.66.02\x00" + b"9.9.9\x00"
+    rodata = (b"1.26.66.02\x00" * 3) + b"MinecraftPE 1.26.66.02\x00" + b"9.9.9\x00" \
+        + b"1.2.840.113549\x00" * 3  # OpenSSL OID noise must not win
 
     build_id = bytes(range(20))
     note = struct.pack("<III", 4, 20, 3) + b"GNU\x00" + build_id
@@ -294,6 +295,17 @@ class SyntheticElfTest(unittest.TestCase):
         self.assertEqual(candidates[0]["version"], "1.26.66.02")
         self.assertGreaterEqual(candidates[0]["count"], 5)
 
+    def test_bedrock_version_candidates(self) -> None:
+        candidates = ex.find_bedrock_version_candidates(self.elf)
+        self.assertTrue(candidates)
+        self.assertEqual(candidates[0]["version"], "1.26.66.02")
+        self.assertNotIn("1.2.840.113549",
+                         [c["version"] for c in candidates])
+        self.assertFalse(ex._is_bedrock_version(b"2.16.840.1"))
+        self.assertFalse(ex._is_bedrock_version(b"1.2.840.113549"))
+        self.assertFalse(ex._is_bedrock_version(b"1.9.9"))
+        self.assertTrue(ex._is_bedrock_version(b"1.26.66"))
+
     def test_dynsym_hint(self) -> None:
         hints = ex.dynsym_hints(self.elf, "ClientInstanceGetLocalPlayer")
         self.assertTrue(any(h["va"] == self.vas["func_a"] for h in hints), hints)
@@ -420,6 +432,9 @@ class EndToEndTest(unittest.TestCase):
             self.assertEqual(by_id["MissingThing"]["status"], "MISSING")
             self.assertEqual(payload["version_candidates"][0]["version"],
                              "1.26.66.02")
+            self.assertEqual(
+                payload["bedrock_version_candidates"][0]["version"],
+                "1.26.66.02")
 
             updated = (out_dir / "Signatures.updated.cpp").read_text()
             self.assertIn(by_id["ClientInstanceGetLocalPlayer"]["new_pattern"],
