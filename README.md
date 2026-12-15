@@ -1,29 +1,55 @@
 # BetterTools
 
+Utility, HUD, and visual modules for Minecraft Bedrock on Android — a native mod for [LeviLauncher](https://github.com/LiteLDev/LeviLaunchroid), built, released, and installable as a [`lip`](https://github.com/LiteLDev/lip) package from **this repository**.
+
 ## Introduction
 
-BetterTools is an open-source native mod for Minecraft Bedrock on Android, made for [LeviLauncher](https://github.com/LiteLDev/LeviLaunchroid). It adds a collection of visual, HUD, player, and utility modules while also providing a small C++ SDK and event system for native mod development.
+BetterTools is an open-source native mod for Minecraft Bedrock on Android, made for LeviLauncher and Preloader. It adds a collection of visual, HUD, and utility modules configured in-game through LeviLauncher's mod menu, and provides a small C++ SDK and typed event system for native mod development.
 
-The source is public so people can study how a real LeviLauncher mod is structured, learn from it, and use the SDK as a starting point for their own mods.
+This repository is where BetterTools is packaged and published: every version is a GitHub release of `BetterTools.mcmod` here, and the package id is `github.com/VENOM-P2-GM/BetterTools`.
 
-## Features
+## Installation
 
-- Native C++20 mod built for LeviLauncher and Preloader
-- 50 configurable modules
-- Public headers for Minecraft wrappers, offsets, signatures, and utilities
-- Typed event system with runtime subscriptions for other native mods
-- LeviLauncher mod-menu integration and persistent configuration
-- Open-source and designed to be practical to extend
+### With lip
+
+```sh
+lip install github.com/VENOM-P2-GM/BetterTools
+```
+
+The same package also appears in LeviLauncher's **Resource Hub → LeviMC**.
+
+### Manually
+
+1. Install [LeviLauncher](https://github.com/LiteLDev/LeviLaunchroid).
+2. Download `BetterTools.mcmod` from the [latest release](https://github.com/VENOM-P2-GM/BetterTools/releases/latest) of this repository.
+3. Import the package from LeviLauncher's mod manager and enable it.
+4. Launch Minecraft through LeviLauncher.
 
 ## Modules
 
-**Visual:** Hitbox
+BetterTools ships 11 modules, all configurable at runtime with persistent settings:
+
+**Visual:** Block Outline, Hitbox, HitRange, Damage Circle, Jump Circle, Wings
 
 **HUD:** ArmorHUD, Crosshair, Inventory HUD
 
-**Misc:** Comment Hotkey
+**Misc:** HitSound, Command Hotkey, Comment Hotkey
+
+**Block Outline** highlights the block under your crosshair with configurable volumetric 3D edge rails and a selected-face fill. Customize the colors, rail thickness, slight expansion, opacity, and optional rainbow or pulse animation. It only changes the visual indicator.
 
 **Hitbox** can display separate player, mob, and item/non-mob boxes. It includes optional box smoothing, adjustable line thickness, crosshair highlighting, and solid-block occlusion when the game block query is available. The overlay does not modify collisions or attack reach.
+
+**HitRange** draws a flat circle on the ground around the local player and nearby players, matching the hit-range indicator concept from popular PvP resource packs. A **green** circle means the target is within your hit range, while a **red** circle means it is out of range. The reach is fixed at **3.0 blocks** (not configurable); colors, line thickness, opacity, optional mob targets, and a see-through occlusion toggle are still adjustable. The overlay does not modify collisions or attack reach.
+
+**Damage Circle** and **Jump Circle** draw animated rings around the local player — on taking damage and on jumping — with configurable colors, thickness, and opacity.
+
+**Wings** renders a wing model on the player's back with several designs (Angel, Demon, Dragon, Fairy, and more), color controls, and flap speed.
+
+**ArmorHUD** and **Inventory HUD** show equipment and inventory on screen with sizing, spacing, and color options; the Inventory HUD includes a shulker box preview.
+
+**Crosshair** replaces the vanilla crosshair with styles such as Cross, Dot, Circle, and Brackets, each with color options.
+
+**HitSound** plays a custom sound when you land a hit; **Command Hotkey** adds touch buttons that run chat commands.
 
 ## System Requirements
 
@@ -32,20 +58,9 @@ The source is public so people can study how a real LeviLauncher mod is structur
 - [LeviLauncher](https://github.com/LiteLDev/LeviLaunchroid)
 - A Minecraft Bedrock version supported by the BetterTools release you are using
 
-## Installation
-
-1. Install LeviLauncher.
-2. Download the latest `BetterTools.mcmod` release.
-3. Import the package from LeviLauncher's mod manager and enable it.
-4. Launch Minecraft through LeviLauncher.
-
 ## Development Setup
 
-Requirements:
-
-- Android NDK r28c
-- xmake
-- Python 3
+Requirements: Android NDK r28c, xmake, Python 3.
 
 Build for Android ARM64:
 
@@ -55,6 +70,8 @@ xmake -r -y
 ```
 
 The release build produces `libBetterTools.so` and `BetterTools.mcmod` in the xmake target directory. The package includes a root `manifest.json` generated from `include/bettertools/Version.hpp`.
+
+Releases are built automatically: pushing a `v*` tag runs the [release workflow](.github/workflows/release.yml), which builds `BetterTools.mcmod` and attaches it to the GitHub release. The tag must match `version` in [`lip.toml`](lip.toml).
 
 Example event subscription from another native mod:
 
@@ -69,10 +86,6 @@ bettertools::events::RuntimeListener<bettertools::events::LocalPlayerTickEvent> 
 );
 ```
 
-## Contributing
-
-Pull requests are highly appreciated. Keep changes focused, preserve the existing project structure, and test changes against the intended Minecraft version before submitting them.
-
 ## Usage Guidelines
 
 Do not use LeviLauncher or BetterTools to violate Mojang or Microsoft's user agreements.
@@ -81,13 +94,9 @@ Do not use LeviLauncher or BetterTools to violate Mojang or Microsoft's user agr
 
 ## Credits & Acknowledgements
 
-BetterTools is made by [RadiantByte](https://github.com/RadiantByte).
+BetterTools is maintained, packaged, and released by **VENOM P2 GM** from this repository, continuing the original project credited to [RadiantByte](https://github.com/RadiantByte) (via [QYCottage/BedrockTools](https://github.com/QYCottage/BedrockTools)).
 
-Special thanks to [dreamguxiang](https://github.com/dreamguxiang) for helping make this mod possible.
-
-The motion blur uses native Android GLES integration inspired by the camera-reprojection shader in [Natural Motion Blur](https://github.com/ItsPasi/natural-motionblur-fabric/tree/1.20.6). It is a rewritten implementation.
-
-Thanks to [Kashifro](https://github.com/Kashifro) for the Shulker Preview and Tablist modules.
+Special thanks to [dreamguxiang](https://github.com/dreamguxiang) for helping make this mod possible, and to [Kashifro](https://github.com/Kashifro) for the shulker box preview.
 
 Built for [LeviLauncher](https://github.com/LiteLDev/LeviLaunchroid).
 
@@ -95,7 +104,7 @@ Built for [LeviLauncher](https://github.com/LiteLDev/LeviLaunchroid).
 
 Discord: [discord.gg/rMgdpTFFVg](https://discord.gg/rMgdpTFFVg)
 
-**Report Issues:** Open an issue in this GitHub repository.
+**Report issues:** [open an issue](https://github.com/VENOM-P2-GM/BetterTools/issues) in this repository.
 
 ## License
 

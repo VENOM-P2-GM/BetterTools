@@ -3,6 +3,8 @@
 #include "hud/inventoryhud.hpp"
 #include "hud/crosshair.hpp"
 #include "visual/hitbox.hpp"
+#include "visual/hitrange.hpp"
+#include "visual/blockoutline.hpp"
 #include "misc/hitsound.hpp"
 #include "misc/commenthotkey.hpp"
 #include "misc/commandhotkey.hpp"
@@ -61,6 +63,8 @@ void registerAllModules() {
     registry.emplace<InventoryHudModule>();
     registry.emplace<CrosshairModule>();
     registry.emplace<HitboxModule>();
+    registry.emplace<HitRangeModule>();
+    registry.emplace<BlockOutlineModule>();
     registry.emplace<HitSoundModule>();
     registry.emplace<CommentHotkeyModule>();
     registry.emplace<CommandHotkeyModule>();
