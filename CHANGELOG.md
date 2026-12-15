@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.11] - 2026-12-15
+
+### Changed
+
+- Rewrote the README to describe this repository: `lip install github.com/VENOM-P2-GM/BetterTools`, manual install from this repo's releases, and the 11 modules actually registered in the code.
+- README credits now cover only the code present in this repository, with the original project lineage acknowledged.
+
 ## [1.5.10] - 2026-12-14
 
 ### Added
