@@ -1058,8 +1058,9 @@ def callees_in_function(elf: ElfFile, va: int, max_bytes: int = 0x800,
 def _is_prologue_word(word: int) -> bool:
     template = template_for(word, 0xFFFFFFFF)
     if template is not None and template.name == "ldst_pair":
-        # STP with pre-indexed writeback (the classic frame setup)
-        return ((word >> 23) & 0x7) == 0b011 and ((word >> 26) & 1) == 0
+        # STP in any addressing mode right after a RET/B boundary is a
+        # plausible frame-setup prologue (pre-indexed or offset + SUB SP).
+        return True
     if template is not None and template.name == "addsub_imm":
         # SUB SP, SP, #imm (stack allocation) - sub has bit30 set
         return bool((word >> 30) & 1)
@@ -1331,10 +1332,16 @@ def manual_candidates_for(elf: ElfFile, results: list, sid: str,
                 if start is None:
                     continue
                 cand = entry(start)
-                cand.score += 30
                 text = text_by_va.get(target_va, "")
                 if text and text not in cand.strings:
+                    # First xref to a new string is strong evidence; repeat
+                    # xrefs to the same string (e.g. 21 hits for one format
+                    # string in neighbouring small functions) must not
+                    # drown out neighbourhood evidence.
+                    cand.score += 30 if not cand.strings else 10
                     cand.strings.append(text)
+                else:
+                    cand.score += 1
                 ev = f"string xref {text!r} at {xref_va:#x}"
                 if ev not in cand.evidence:
                     cand.evidence.append(ev)
@@ -1359,7 +1366,7 @@ def manual_candidates_for(elf: ElfFile, results: list, sid: str,
             cand.shared_callees = sorted(shared)
             score = 0
             for target in shared:
-                score += 3 if target in related_vas else 1
+                score += 6 if target in related_vas else 2
             cand.score += score
             nearest = min(related_vas, key=lambda v: abs(v - va))
             cand.evidence.append(
@@ -1719,6 +1726,46 @@ def build_offsets_report(offset_results: list[dict],
     return "\n".join(lines)
 
 
+def build_manual_summary(manual_map: dict,
+                         resolved_name_by_va: dict | None = None) -> str:
+    """Compact manual-finder summary (kept small enough to read whole)."""
+    lines: list[str] = ["# Manual finder summary", ""]
+    for sid, candidates in manual_map.items():
+        lines.append(f"## `{sid}`")
+        lines.append("")
+        if not candidates:
+            lines.append("No candidates found.")
+            lines.append("")
+            continue
+        lines.append("| VA | score | evidence | pattern |")
+        lines.append("|---|---|---|---|")
+        for cand in candidates[:5]:
+            ev = "; ".join(cand.evidence[:2])
+            if len(ev) > 240:
+                ev = ev[:237] + "..."
+            if resolved_name_by_va and cand.shared_callees:
+                named = ", ".join(resolved_name_by_va.get(v, hexv(v))
+                                  for v in cand.shared_callees[:12])
+                ev += f" | shared callees: {named}"
+            lines.append(f"| {hexv(cand.va)} | {cand.score} | {ev} | "
+                         f"`{cand.pattern or '-'}` |")
+        lines.append("")
+        top = candidates[0]
+        if top.pattern:
+            lines.append(f"Top pattern ({top.pattern_length} bytes):")
+            lines.append("")
+            lines.append("`" + top.pattern + "`")
+            lines.append("")
+        if top.preview:
+            lines.append("Top preview:")
+            lines.append("")
+            lines.append("```")
+            lines.extend(top.preview[:10])
+            lines.append("```")
+            lines.append("")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Refresh BetterTools signatures for a new libminecraftpe.so "
@@ -1950,6 +1997,10 @@ def main(argv: list[str] | None = None) -> int:
                                f"(score {hint['score']})\n")
             report += "\n"
         (out_dir / "report.md").write_text(report, encoding="utf-8")
+        if manual_map:
+            (out_dir / "manual_summary.md").write_text(
+                build_manual_summary(manual_map, resolved_name_by_va),
+                encoding="utf-8")
 
         offsets_report = build_offsets_report(
             offset_results,
@@ -1977,6 +2028,7 @@ def main(argv: list[str] | None = None) -> int:
         elf.close()
 
     print(f"Done. Outputs in {out_dir}: report.md, offsets_report.md, results.json"
+          + (", manual_summary.md" if manual_map else "")
           + (", Signatures.updated.cpp" if updated_written else ""))
     found_any = any(r.status in ("OK_EXACT", "RELAXED_UNIQUE") for r in results)
     return 0 if found_any else 2

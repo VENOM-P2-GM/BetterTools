@@ -503,7 +503,7 @@ class EndToEndTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             so_path = root / "libminecraftpe.so"
-            build_synthetic_elf(so_path)
+            vas = build_synthetic_elf(so_path)
             repo = root / "repo"
             sig_dir = repo / "src/sdk/memory"
             sig_dir.mkdir(parents=True)
@@ -530,7 +530,7 @@ class EndToEndTest(unittest.TestCase):
                 "}\n")
             out_dir = root / "out"
             rc = ex.main(["--so", str(so_path), "--repo", str(repo),
-                          "--out-dir", str(out_dir)])
+                          "--out-dir", str(out_dir), "--manual-find"])
             self.assertEqual(rc, 0)
 
             payload = json.loads((out_dir / "results.json").read_text())
@@ -551,6 +551,10 @@ class EndToEndTest(unittest.TestCase):
             self.assertIn(by_id["WeatherGetRainLevel"]["old_pattern"], updated)
             self.assertIn("RELAXED_UNIQUE",
                           (out_dir / "report.md").read_text())
+            manual_summary = (out_dir / "manual_summary.md").read_text()
+            self.assertIn("RaknetUpdate", manual_summary)
+            self.assertIn(f"0x{vas['func_raknet']:X}", manual_summary)
+            self.assertIn("ItemInHandRenderOffhandItem", manual_summary)
             offsets_report = (out_dir / "offsets_report.md").read_text()
             self.assertIn("mOldRainLevel", offsets_report)
             self.assertIn("NOT_FOUND", offsets_report)

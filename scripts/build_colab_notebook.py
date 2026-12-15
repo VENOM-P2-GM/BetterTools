@@ -215,6 +215,10 @@ def build_notebook(extractor_source: bytes) -> dict:
             "            print('    pattern:', cand['pattern'])\n"
             "    if not candidates:\n"
             "        print('  (لا مرشحات)')\n"
+            "\n"
+            "summary_path = OUT_DIR / 'manual_summary.md'\n"
+            "if summary_path.is_file():\n"
+            "    print(summary_path.read_text(encoding='utf-8')[:5000])\n"
         ),
         md(
             "## 6. نسخ النتائج إلى Drive وعرض الملخص"
