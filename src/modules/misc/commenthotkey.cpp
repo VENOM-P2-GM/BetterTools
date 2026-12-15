@@ -579,6 +579,42 @@ void logPayloadRows(const char* tag, const void* packet, std::size_t size) {
     }
 }
 
+// Reads a packet back the way a layout question needs it answered: where the
+// short strings actually sit (they carry their own size in byte 0 and the
+// characters right after it) and which lone small bytes are set. Printing that
+// instead of only hex means the log states the offsets in words.
+void analysePacketLayout(const char* tag, const void* packet) {
+    const auto* base = reinterpret_cast<const unsigned char*>(packet) +
+                       bettertools::sdk::offsets::Packet::Size;
+    logger().debug("CommentHotkey: {} analysis:", tag);
+    for (std::size_t off = 0; off + 24 <= 0x130; ++off) {
+        const unsigned char sizeByte = base[off];
+        if ((sizeByte & 1u) != 0) continue;
+        const std::size_t size = sizeByte >> 1;
+        if (size == 0 || size > 22) continue;
+        bool printable = true;
+        for (std::size_t i = 1; i <= size; ++i) {
+            const unsigned char c = base[off + i];
+            if (c < 0x20 || c > 0x7e) {
+                printable = false;
+                break;
+            }
+        }
+        if (!printable) continue;
+        const std::string text(reinterpret_cast<const char*>(base + off + 1), size);
+        logger().debug("CommentHotkey:   short string at +0x{:03x} ({} bytes) '{}'",
+                       off, size, text);
+    }
+    for (std::size_t off = 1; off + 1 < 0x110; ++off) {
+        const unsigned char value = base[off];
+        if (value == 0 || value > 4) continue;
+        if (base[off - 1] != 0 || base[off + 1] != 0) continue;
+        logger().debug("CommentHotkey:   lone byte +0x{:03x} = {}", off, static_cast<int>(value));
+    }
+    const std::uint32_t index = *reinterpret_cast<const std::uint32_t*>(base + 0x98);
+    logger().debug("CommentHotkey:   word +0x098 = {} (variant index)", index);
+}
+
 SendToServerFn g_nextSendToServer = nullptr;
 void** g_senderVtable = nullptr;
 void* g_senderObject = nullptr;
@@ -586,22 +622,26 @@ std::vector<void*> g_captureVtable;
 void* g_textPacketVtable = nullptr;
 int g_capturedPackets = 0;
 int g_sentDumps = 0;
+int g_hookCalls = 0;
+std::vector<std::shared_ptr<void>> g_inFlight;
 constexpr int kMaxCapturedPackets = 4;
 
 void* captureSendToServer(void* self, void* packet) {
-    if (packet && g_textPacketVtable &&
-        *reinterpret_cast<void**>(packet) == g_textPacketVtable &&
-        g_capturedPackets < kMaxCapturedPackets) {
-        ++g_capturedPackets;
-        logPayloadRows("outgoing TextPacket", packet, 0x110);
-        const auto* base = reinterpret_cast<const unsigned char*>(packet) +
-                           bettertools::sdk::offsets::Packet::Size;
-        logger().debug(
-            "CommentHotkey:   capture: byte@0x00={} byte@0x50={} byte@0x58={} "
-            "byte@0x60={} index@0x98={}",
-            static_cast<int>(base[0x00]), static_cast<int>(base[0x50]),
-            static_cast<int>(base[0x58]), static_cast<int>(base[0x60]),
-            *reinterpret_cast<const std::uint32_t*>(base + 0x98));
+    if (packet && g_hookCalls < 12) {
+        ++g_hookCalls;
+        const bool isText = g_textPacketVtable &&
+                            *reinterpret_cast<void**>(packet) == g_textPacketVtable;
+        // The return address is the function that asked for the send, so a
+        // captured chat packet also names the game's own chat path.
+        logger().debug("CommentHotkey: outgoing {} packet={} vtable={} from {}",
+                       isText ? "TextPacket" : "other", packet,
+                       *reinterpret_cast<void**>(packet),
+                       __builtin_return_address(0));
+        if (isText && g_capturedPackets < kMaxCapturedPackets) {
+            ++g_capturedPackets;
+            logPayloadRows("outgoing TextPacket", packet, 0x110);
+            analysePacketLayout("outgoing TextPacket", packet);
+        }
     }
     return g_nextSendToServer ? g_nextSendToServer(self, packet) : nullptr;
 }
@@ -906,7 +946,13 @@ void CommentHotkeyModule::sendChatMessage(const std::string& text) {
         if (g_sentDumps < 2) {
             ++g_sentDumps;
             logPayloadRows("sending TextPacket", modern.get(), 0x110);
+            analysePacketLayout("sending TextPacket", modern.get());
         }
+        // The sender queues the pointer and the connection serialises it later,
+        // so the packet has to outlive this call: keep a few of them alive
+        // instead of freeing the object the network is still going to read.
+        g_inFlight.push_back(modern);
+        if (g_inFlight.size() > 8) g_inFlight.erase(g_inFlight.begin());
         g_sendToServer(sender, modern.get());
         logger().debug("CommentHotkey: TextPacket send returned");
         return;
