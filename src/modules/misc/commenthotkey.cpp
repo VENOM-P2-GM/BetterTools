@@ -622,6 +622,11 @@ bool versionAtLeast(int major, int minor, int patch) {
     }
 
     auto* index = reinterpret_cast<std::int32_t*>(base + Text::mVariantIndex);
+    // The two slot addresses are logged so a log alone says which alternative
+    // the packet really carries, even if the order of the strings is swapped.
+    logger().debug("CommentHotkey: packet={} slots {} -> {} / {} -> {}", packet,
+                   Text::mAuthor, static_cast<const void*>(authorSlot),
+                   Text::mMessage, static_cast<const void*>(messageSlot));
     logger().debug("CommentHotkey: body index at +0x{:x} ({} -> 1), author +0x{:x} ({} bytes), "
                    "message +0x{:x} ({} bytes)",
                    Text::mVariantIndex, *index, Text::mAuthor, author.size(),
