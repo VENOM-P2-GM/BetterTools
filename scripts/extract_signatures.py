@@ -977,6 +977,416 @@ def dynsym_hints(elf: ElfFile, sid: str, limit: int = 3) -> list[dict]:
 
 
 # --------------------------------------------------------------------------
+# Manual signature finder (for EMPTY patterns, no IDA/Ghidra required)
+#
+# Everything below runs inside Colab on the phone: it looks for a missing
+# function by (a) dynamic-symbol names, (b) xrefs to keyword strings, and
+# (c) neighbourhood analysis - functions near already-resolved relatives
+# that share callees with them (e.g. an offhand-render helper calling the
+# same transform/offhand-slot helpers as the first-person renderers).
+# The output is a ranked candidate list with evidence and a ready-made
+# pattern per candidate; a human (or the reviewing agent) confirms the
+# top hit from the evidence in the report.
+# --------------------------------------------------------------------------
+
+MANUAL_KEYWORDS: dict[str, list[str]] = {
+    "RaknetUpdate": ["raknet", "rakpeer", "update"],
+    "ItemInHandRenderOffhandItem": ["offhand"],
+}
+
+
+def _camel_tokens(sid: str) -> list[str]:
+    return [t for t in _TOKEN_SPLIT_RE.split(sid) if len(t) >= 2]
+
+
+def decode_bl_target(word: int, pc: int) -> int | None:
+    if (word >> 26) & 0x3F != 0b100101:  # BL
+        return None
+    return pc + (_sign_extend(word & 0x3FFFFFF, 26) << 2)
+
+
+def _decode_adrp(word: int, pc: int) -> tuple[int, int] | None:
+    """(rd, page_target) for ADRP, else None."""
+    if ((word >> 24) & 0x1F) != 0b10000:
+        return None
+    imm = (((word >> 5) & 0x7FFFF) << 2) | ((word >> 29) & 0x3)
+    page = (pc & ~0xFFF) + (_sign_extend(imm, 21) << 12)
+    return word & 0x1F, page
+
+
+def _decode_add_imm_reg(word: int) -> tuple[int, int, int] | None:
+    """(rd, rn, imm) for ADD immediate (not SUB), else None."""
+    if ((word >> 23) & 0x3F) != 0b100010 or (word >> 30) & 1 or (word >> 29) & 1:
+        return None
+    imm = (word >> 10) & 0xFFF
+    if (word >> 22) & 1:
+        imm <<= 12
+    return word & 0x1F, (word >> 5) & 0x1F, imm
+
+
+def _word_at(elf: ElfFile, va: int) -> int | None:
+    seg = elf.segment_of_va(va)
+    if seg is None:
+        return None
+    off = seg.offset + (va - seg.vaddr)
+    if off + 4 > seg.offset + seg.filesz:
+        return None
+    return struct.unpack_from(elf.endian + "I", elf.mm, off)[0]
+
+
+def callees_in_function(elf: ElfFile, va: int, max_bytes: int = 0x800,
+                        stop_after_rets: int = 3) -> collections.Counter:
+    """BL targets in the window at ``va`` (raw decode, no disassembler)."""
+    seg = elf.segment_of_va(va)
+    if seg is None:
+        return collections.Counter()
+    remaining = seg.vaddr + seg.filesz - va
+    words = elf.read_words(va, max(0, min(max_bytes, remaining)) // 4) or []
+    targets: collections.Counter = collections.Counter()
+    rets = 0
+    for i, word in enumerate(words):
+        target = decode_bl_target(word, va + i * 4)
+        if target is not None:
+            targets[target] += 1
+        elif word == 0xD65F03C0:  # RET
+            rets += 1
+            if rets >= stop_after_rets:
+                break
+    return targets
+
+
+def _is_prologue_word(word: int) -> bool:
+    template = template_for(word, 0xFFFFFFFF)
+    if template is not None and template.name == "ldst_pair":
+        # STP with pre-indexed writeback (the classic frame setup)
+        return ((word >> 23) & 0x7) == 0b011 and ((word >> 26) & 1) == 0
+    if template is not None and template.name == "addsub_imm":
+        # SUB SP, SP, #imm (stack allocation) - sub has bit30 set
+        return bool((word >> 30) & 1)
+    return False
+
+
+def find_function_starts(elf: ElfFile, lo_va: int, hi_va: int) -> list[int]:
+    """Heuristic function starts: prologue right after RET/B/NOP padding."""
+    starts: list[int] = []
+    seg = None
+    for candidate in elf.segments:
+        if candidate.ptype != PT_LOAD:
+            continue
+        if candidate.vaddr + candidate.filesz > lo_va \
+                and candidate.vaddr < hi_va:
+            seg = candidate
+            break
+    if seg is None:
+        return starts
+    lo_va = max(lo_va, seg.vaddr)
+    hi_va = min(hi_va, seg.vaddr + seg.filesz)
+    words = elf.read_words(lo_va, max(0, (hi_va - lo_va) // 4)) or []
+    prev_was_end = True  # window start is treated as a boundary candidate
+    for i, word in enumerate(words):
+        va = lo_va + i * 4
+        if prev_was_end and _is_prologue_word(word):
+            starts.append(va)
+            prev_was_end = False
+            continue
+        if word == 0xD65F03C0 or (word >> 26) & 0x3F in (0b000101, 0b100101):
+            prev_was_end = True  # RET or unconditional branch ends a body
+        elif word == 0xD503201F:  # NOP padding keeps the boundary open
+            continue
+        else:
+            prev_was_end = False
+    return starts
+
+
+def enclosing_function_start(elf: ElfFile, va: int,
+                             lookback: int = 0x4000) -> int | None:
+    starts = find_function_starts(elf, va - lookback, va + 4)
+    candidates = [s for s in starts if s <= va]
+    return candidates[-1] if candidates else None
+
+
+def find_xrefs_to_any(elf: ElfFile, targets: set[int]) -> dict[int, list[int]]:
+    """Xref VAs (ADRP+ADD pairs and LDR literals) pointing at ``targets``.
+
+    Single pass over the scanned segments; NumPy-accelerated when available
+    (always the case in Colab), scalar fallback otherwise.
+    """
+    out: dict[int, list[int]] = collections.defaultdict(list)
+    if not targets:
+        return {}
+    if _np is not None:
+        _xrefs_numpy(elf, targets, out)
+    else:
+        _xrefs_scalar(elf, targets, out)
+    return dict(out)
+
+
+def _xrefs_scalar(elf: ElfFile, targets: set[int],
+                  out: dict[int, list[int]]) -> None:
+    for seg in elf.scanned_segments:
+        pos = seg.offset
+        seg_end = seg.offset + seg.filesz
+        while pos + 4 <= seg_end:
+            word = struct.unpack_from(elf.endian + "I", elf.mm, pos)[0]
+            pc = seg.vaddr + (pos - seg.offset)
+            adrp = _decode_adrp(word, pc)
+            if adrp is not None:
+                rd, page = adrp
+                if page in {t & ~0xFFF for t in targets}:
+                    nxt = _word_at(elf, pc + 4)
+                    if nxt is not None:
+                        add = _decode_add_imm_reg(nxt)
+                        if add is not None and add[1] == rd:
+                            target = page + add[2]
+                            if target in targets:
+                                out[target].append(pc)
+            if (word & 0x3F000000) == 0x18000000:  # LDR literal
+                target = pc + (_sign_extend((word >> 5) & 0x7FFFF, 19) << 2)
+                if target in targets:
+                    out[target].append(pc)
+            pos += 4
+
+
+def _xrefs_numpy(elf: ElfFile, targets: set[int],
+                 out: dict[int, list[int]]) -> None:
+    wanted_pages = sorted({t & ~0xFFF for t in targets})
+    pages_arr = _np.array(wanted_pages, dtype=_np.int64)
+    chunk = 16 * 1024 * 1024
+    dtype = "<u4" if elf.endian == "<" else ">u4"
+    for seg in elf.scanned_segments:
+        seg_start, seg_end = seg.offset, seg.offset + seg.filesz
+        for pos in range(seg_start, seg_end - 3, chunk):
+            n = min(chunk, seg_end - pos)
+            n -= n % 4
+            if n <= 0:
+                break
+            w = _np.frombuffer(elf.mm[pos:pos + n], dtype=dtype).astype(_np.uint32)
+            base_pc = seg.vaddr + (pos - seg_start)
+            pcs = base_pc + _np.arange(len(w), dtype=_np.int64) * 4
+            # ADRP candidates on wanted pages, verified via the ADD after.
+            adrp_idx = _np.nonzero(((w >> _np.uint32(24)) & _np.uint32(0x1F))
+                                   == _np.uint32(0b10000))[0]
+            if len(adrp_idx):
+                sel = w[adrp_idx]
+                imm = (((sel >> _np.uint32(5)) & _np.uint32(0x7FFFF)) << _np.uint32(2)) \
+                    | ((sel >> _np.uint32(29)) & _np.uint32(0x3))
+                imm = _np.where(imm & _np.uint32(0x100000),
+                                imm.astype(_np.int64) - 0x200000,
+                                imm.astype(_np.int64))
+                pages = (pcs[adrp_idx] & ~_np.int64(0xFFF)) + (imm << 12)
+                hit = _np.nonzero(_np.isin(pages, pages_arr))[0]
+                for h in hit:
+                    pc = int(pcs[adrp_idx[h]])
+                    rd = int(sel[h]) & 0x1F
+                    nxt = _word_at(elf, pc + 4)
+                    if nxt is None:
+                        continue
+                    add = _decode_add_imm_reg(nxt)
+                    if add is not None and add[1] == rd:
+                        target = int(pages[h]) + add[2]
+                        if target in targets:
+                            out[target].append(pc)
+            # LDR literal candidates compared directly.
+            lit_idx = _np.nonzero((w & _np.uint32(0x3F000000))
+                                  == _np.uint32(0x18000000))[0]
+            if len(lit_idx):
+                sel = w[lit_idx]
+                imm19 = ((sel >> _np.uint32(5)) & _np.uint32(0x7FFFF)).astype(_np.int64)
+                imm19 = _np.where(imm19 & _np.int64(0x40000),
+                                  imm19 - _np.int64(0x80000), imm19)
+                lit_targets = pcs[lit_idx] + (imm19 << 2)
+                hit = _np.nonzero(_np.isin(lit_targets,
+                                           _np.array(sorted(targets),
+                                                     dtype=_np.int64)))[0]
+                for h in hit:
+                    out[int(lit_targets[h])].append(int(pcs[lit_idx[h]]))
+
+
+def strings_with_keywords(elf: ElfFile, keywords: list[str],
+                          limit: int = 50) -> list[tuple[int, str]]:
+    """(VA, text) of printable strings containing any keyword (len>=4)."""
+    needles = [k.lower() for k in keywords if len(k) >= 4]
+    if not needles:
+        return []
+    blobs: list[tuple[int, bytes]] = []
+    rodata_sections = [s for s in elf.sections
+                       if s.name.startswith(".rodata") and s.size]
+    if rodata_sections:
+        for sec in rodata_sections:
+            blobs.append((sec.addr,
+                          bytes(elf.mm[sec.offset:sec.offset + sec.size])))
+    else:
+        for seg in elf.segments:
+            if seg.ptype == PT_LOAD:
+                blobs.append((seg.vaddr,
+                              bytes(elf.mm[seg.offset:seg.offset + seg.filesz])))
+    out: list[tuple[int, str]] = []
+    seen: set[int] = set()
+    for base_va, blob in blobs:
+        for m in re.finditer(rb"[\x20-\x7e]{4,}", blob):
+            text = m.group(0).decode("ascii", "replace")
+            if any(n in text.lower() for n in needles):
+                va = base_va + m.start()
+                if va not in seen:
+                    seen.add(va)
+                    out.append((va, text))
+                    if len(out) >= limit:
+                        return out
+    return out
+
+
+@dataclass
+class ManualCandidate:
+    va: int
+    score: int
+    evidence: list[str] = field(default_factory=list)
+    shared_callees: list[int] = field(default_factory=list)
+    dynsym_name: str | None = None
+    strings: list[str] = field(default_factory=list)
+    pattern: str | None = None
+    pattern_length: int | None = None
+    preview: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict:
+        return {"va": self.va, "score": self.score,
+                "evidence": self.evidence,
+                "shared_callees_va": self.shared_callees,
+                "dynsym_name": self.dynsym_name,
+                "strings": self.strings,
+                "pattern": self.pattern,
+                "pattern_length": self.pattern_length,
+                "preview": self.preview}
+
+
+def _common_leading_tokens(a: list[str], b: list[str]) -> int:
+    count = 0
+    for x, y in zip(a, b):
+        if x.lower() != y.lower():
+            break
+        count += 1
+    return count
+
+
+def related_signatures(results: list, sid: str) -> list:
+    """Resolved signatures sharing a >=2-token (or long 1-token) prefix."""
+    target_tokens = _camel_tokens(sid)
+    related = []
+    for r in results:
+        if r.sid == sid or getattr(r, "resolved_va", None) is None:
+            continue
+        common = _common_leading_tokens(target_tokens, _camel_tokens(r.sid))
+        if common >= 2 or (common == 1 and len(target_tokens[0]) >= 5):
+            related.append(r)
+    return related
+
+
+def disasm_preview(elf: ElfFile, va: int, count: int = 16) -> list[str]:
+    seg = elf.segment_of_va(va)
+    if seg is None:
+        return []
+    off = seg.offset + (va - seg.vaddr)
+    raw = bytes(elf.mm[off:off + count * 4])
+    try:
+        from capstone import Cs, CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN
+        md = Cs(CS_ARCH_ARM64,
+                CS_MODE_LITTLE_ENDIAN if elf.endian == "<" else 0)
+        return [f"{ins.address:#x}: {ins.mnemonic} {ins.op_str}".rstrip()
+                for ins in md.disasm(raw, va)]
+    except Exception:
+        return [f"{va + i * 4:#x}: " + raw[i * 4:(i + 1) * 4].hex(" ")
+                for i in range(len(raw) // 4)]
+
+
+def manual_candidates_for(elf: ElfFile, results: list, sid: str,
+                          max_candidates: int = 12) -> list[ManualCandidate]:
+    keywords = MANUAL_KEYWORDS.get(
+        sid, [t.lower() for t in _camel_tokens(sid) if len(t) >= 4])
+    pool: dict[int, ManualCandidate] = {}
+
+    def entry(va: int) -> ManualCandidate:
+        if va not in pool:
+            pool[va] = ManualCandidate(va=va, score=0)
+        return pool[va]
+
+    # (a) Dynamic symbols containing a keyword.
+    for sym in elf.dynsym:
+        if not sym["value"]:
+            continue
+        lowered = sym["name"].lower()
+        hits = [k for k in keywords if k in lowered]
+        if hits:
+            cand = entry(sym["value"])
+            cand.score += 50 + 15 * len(hits)
+            cand.dynsym_name = sym["name"]
+            cand.evidence.append(f"dynsym hit ({', '.join(hits)}): {sym['name']}")
+
+    # (b) Xrefs to keyword strings -> enclosing function.
+    found_strings = strings_with_keywords(elf, keywords)
+    if found_strings:
+        xref_map = find_xrefs_to_any(elf, {va for va, _t in found_strings})
+        text_by_va = dict(found_strings)
+        for target_va, xref_vas in xref_map.items():
+            for xref_va in xref_vas:
+                start = enclosing_function_start(elf, xref_va)
+                if start is None:
+                    continue
+                cand = entry(start)
+                cand.score += 30
+                text = text_by_va.get(target_va, "")
+                if text and text not in cand.strings:
+                    cand.strings.append(text)
+                ev = f"string xref {text!r} at {xref_va:#x}"
+                if ev not in cand.evidence:
+                    cand.evidence.append(ev)
+
+    # (c) Neighbourhood: functions near resolved relatives sharing callees.
+    related = related_signatures(results, sid)
+    if related:
+        related_vas = {r.resolved_va for r in related if r.resolved_va}
+        related_callees: collections.Counter = collections.Counter()
+        for r in related:
+            start = r.match_va if r.match_va is not None else r.resolved_va
+            related_callees.update(callees_in_function(elf, start))
+        lo = min(related_vas) - 0x30000
+        hi = max(related_vas) + 0x30000
+        resolved_vas = {r.resolved_va for r in results if r.resolved_va}
+        for va in find_function_starts(elf, lo, hi):
+            if va in resolved_vas:
+                continue
+            cand = entry(va)
+            callees = callees_in_function(elf, va)
+            shared = [t for t in callees if t in related_callees]
+            cand.shared_callees = sorted(shared)
+            score = 0
+            for target in shared:
+                score += 3 if target in related_vas else 1
+            cand.score += score
+            nearest = min(related_vas, key=lambda v: abs(v - va))
+            cand.evidence.append(
+                f"neighbourhood: {len(shared)} shared callee(s) with related "
+                f"functions; nearest related at {nearest:#x} "
+                f"({va - nearest:+#x})")
+
+    ranked = sorted(pool.values(), key=lambda c: (-c.score, c.va))[:max_candidates]
+    # Attach a ready-made unique pattern + preview to the top candidates.
+    dummy = SignatureDef(sid, "", 0)
+    for cand in ranked:
+        for extend_words in (0, 4, 8):
+            pattern = generate_pattern(elf, dummy, cand.va, 32,
+                                       extend_words=extend_words)
+            if pattern is None:
+                break
+            compiled = compile_pattern(SignatureDef(sid, pattern, 0))
+            if compiled is not None and \
+                    find_matches(elf, compiled, max_matches=2) == [cand.va]:
+                cand.pattern = pattern
+                cand.pattern_length = compiled.size
+                break
+        cand.preview = disasm_preview(elf, cand.va)
+    return ranked
+
+
+# --------------------------------------------------------------------------
 # Main analysis
 # --------------------------------------------------------------------------
 
@@ -1119,7 +1529,9 @@ def hexv(value: int | None) -> str:
 def build_report(meta: dict, results: list[SigResult],
                  version_candidates: list[dict],
                  offsets_summary: dict,
-                 bedrock_version_candidates: list[dict] | None = None) -> str:
+                 bedrock_version_candidates: list[dict] | None = None,
+                 manual_map: dict | None = None,
+                 resolved_name_by_va: dict | None = None) -> str:
     counts = collections.Counter(r.status for r in results)
     lines: list[str] = []
     lines.append("# BetterTools signature / offset update report")
@@ -1210,6 +1622,48 @@ def build_report(meta: dict, results: list[SigResult],
         lines.append(f"| `{r.sid}` | {r.status} | {hexv(r.resolved_va)} | "
                      f"{old_len}->{new_len} |")
     lines.append("")
+    if manual_map:
+        lines.append("## Manual finder candidates (no IDA/Ghidra needed)")
+        lines.append("")
+        lines.append("Ranked candidates for signatures that have no pattern yet, "
+                     "found by dynamic symbols, keyword-string xrefs and "
+                     "neighbourhood callees shared with resolved relatives. "
+                     "Confirm the top hit from its evidence (shared callees are "
+                     "named when they are themselves resolved signatures), then "
+                     "use its generated pattern.")
+        lines.append("")
+        for sid, candidates in manual_map.items():
+            lines.append(f"### `{sid}`")
+            lines.append("")
+            if not candidates:
+                lines.append("No candidates found.")
+                lines.append("")
+                continue
+            lines.append("| VA | score | evidence | pattern |")
+            lines.append("|---|---|---|---|")
+            for cand in candidates[:5]:
+                ev = "; ".join(cand.evidence)
+                if resolved_name_by_va and cand.shared_callees:
+                    named = ", ".join(
+                        resolved_name_by_va.get(v, hexv(v))
+                        for v in cand.shared_callees)
+                    ev += f" | shared callees: {named}"
+                pat = cand.pattern or "-"
+                lines.append(f"| {hexv(cand.va)} | {cand.score} | {ev} | `{pat}` |")
+            lines.append("")
+            top = candidates[0]
+            if top.pattern:
+                lines.append(f"Top candidate pattern ({top.pattern_length} bytes):")
+                lines.append("")
+                lines.append("`" + top.pattern + "`")
+                lines.append("")
+            if top.preview:
+                lines.append("Top candidate disassembly preview:")
+                lines.append("")
+                lines.append("```")
+                lines.extend(top.preview)
+                lines.append("```")
+                lines.append("")
     lines.append("## Offsets")
     lines.append("")
     lines.append(f"- Parsed offset constants: {offsets_summary.get('total', 0)} "
@@ -1296,6 +1750,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="skip dynamic-symbol hints for unresolved signatures")
     parser.add_argument("--no-apply-relaxed", action="store_true",
                         help="do not write Signatures.updated.cpp with new patterns")
+    parser.add_argument("--manual-find", action="store_true",
+                        help="also run the manual finder (dynsym + string xrefs + "
+                             "neighbourhood callees) for EMPTY/INVALID signatures; "
+                             "no IDA/Ghidra needed, works in Colab")
+    parser.add_argument("--manual-targets", default=None,
+                        help="comma-separated signature ids to run the manual "
+                             "finder for (implies --manual-find for those ids)")
     args = parser.parse_args(argv)
 
     so_path = Path(args.so)
@@ -1425,6 +1886,24 @@ def main(argv: list[str] | None = None) -> int:
                     if hints:
                         dynsym_map[r.sid] = hints
 
+        manual_map: dict[str, list[ManualCandidate]] = {}
+        manual_targets: list[str] = []
+        if args.manual_targets:
+            manual_targets = [t.strip() for t in args.manual_targets.split(",")
+                              if t.strip()]
+        if args.manual_find or manual_targets:
+            if not manual_targets:
+                manual_targets = [r.sid for r in results
+                                  if r.status in ("EMPTY", "INVALID")]
+            for target_sid in manual_targets:
+                print(f"Manual finder: {target_sid} ...")
+                manual_map[target_sid] = manual_candidates_for(
+                    elf, results, target_sid)
+                top = manual_map[target_sid][:1]
+                if top:
+                    print(f"  top candidate: {top[0].va:#x} "
+                          f"(score {top[0].score})")
+
         meta = {
             "so_path": str(so_path),
             "so_size": so_path.stat().st_size,
@@ -1452,8 +1931,14 @@ def main(argv: list[str] | None = None) -> int:
         elif not replacements:
             print("No patterns needed updating; Signatures.updated.cpp not written")
 
+        resolved_name_by_va = {}
+        for r in results:
+            for va in (r.resolved_va, r.match_va):
+                if va is not None:
+                    resolved_name_by_va[va] = r.sid
         report = build_report(meta, results, version_candidates, offsets_summary,
-                              bedrock_version_candidates)
+                              bedrock_version_candidates, manual_map,
+                              resolved_name_by_va)
         if dynsym_map:
             report += "\n## Dynamic symbol hints for unresolved signatures\n\n"
             report += ("Symbols from .dynsym whose names contain signature-id "
@@ -1479,6 +1964,9 @@ def main(argv: list[str] | None = None) -> int:
             "signature_counts": dict(counts),
             "signatures": [r.as_dict() for r in results],
             "dynsym_hints": dynsym_map,
+            "manual_candidates": {
+                sid: [c.as_dict() for c in cands]
+                for sid, cands in manual_map.items()},
             "offsets_summary": offsets_summary,
             "offsets": offset_results,
             "numpy_available": _np is not None,

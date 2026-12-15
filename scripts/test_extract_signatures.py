@@ -56,6 +56,16 @@ def bl(word_offset: int) -> int:
     return 0x94000000 | (word_offset & 0x3FFFFFF)
 
 
+def bl_to(target_va: int, pc: int) -> int:
+    return bl((target_va - pc) // 4)
+
+
+def adrp(rd: int, target_page: int, pc: int) -> int:
+    imm = (target_page - (pc & ~0xFFF)) >> 12
+    return 0x90000000 | ((imm & 0x3) << 29) | (0b10000 << 24) \
+        | (((imm >> 2) & 0x7FFFF) << 5) | rd
+
+
 def pattern_of(words: list[int], *wildcard_word_bytes: tuple[int, int]) -> str:
     """Repo-style pattern string; (word, byte) pairs become '?'."""
     wild = set(wildcard_word_bytes)
@@ -79,8 +89,15 @@ NOTE_OFF = 0x3200
 SH_OFF = 0x5000
 
 
+SYNTHETIC_BODIES: dict[str, list[int]] = {}
+
+
 def build_synthetic_elf(path: Path) -> dict[str, int]:
     """Write a small ELF64/AArch64 shared object; return function VAs."""
+    raknet_str = b"RakNet::Update called\x00"
+    rodata_prefix = (b"1.26.66.02\x00" * 3) + b"MinecraftPE 1.26.66.02\x00" \
+        + b"9.9.9\x00" + b"1.2.840.113549\x00" * 3  # OID noise must not win
+    raknet_str_va = RODATA_VA + len(rodata_prefix)
     # --- "new build" function bodies ------------------------------------
     func_a_new = [STP_PRE, MOV_X29_SP, mov_reg(20, 0), ldr_uimm(0, 0, 0x660),
                   bl(16), ldr_uimm(1, 0, 0x1D0), add_imm(2, 0, 0x38), RET]
@@ -98,8 +115,13 @@ def build_synthetic_elf(path: Path) -> dict[str, int]:
         while len(words) % 8:
             words.append(RET)
         vas[name] = TEXT_VA + len(words) * 4
+        SYNTHETIC_BODIES[name] = list(body)
         words.extend(body)
         words.append(NOP)  # isolated NOP: keeps the "missing" NOP*4 absent
+
+    def next_va() -> int:
+        padded = ((len(words) + 7) // 8) * 8
+        return TEXT_VA + padded * 4
 
     place("func_a", func_a_new)
     place("func_a_clone", func_a_clone)
@@ -107,6 +129,26 @@ def build_synthetic_elf(path: Path) -> dict[str, int]:
     place("chunk_c1", chunk_c)
     place("chunk_c2", chunk_c)
     place("func_f", func_f)
+    place("func_offhand_slot", [STP_PRE, ldr_uimm(0, 0, 0x88), RET])
+    fp_va = next_va()
+    place("func_first_person",
+          [STP_PRE, bl_to(vas["func_offhand_slot"], fp_va + 4),
+           movz(1, 0x111), RET])
+    rh_va = next_va()
+    place("func_render_hand",
+          [STP_PRE, bl_to(fp_va, rh_va + 4),
+           bl_to(vas["func_offhand_slot"], rh_va + 8), RET])
+    cand_va = next_va()
+    place("func_offhand_candidate",
+          [STP_PRE, bl_to(fp_va, cand_va + 4),
+           bl_to(vas["func_offhand_slot"], cand_va + 8),
+           ldr_uimm(2, 0, 0xA8), RET])
+    place("func_decoy", [STP_PRE, bl_to(vas["func_a"], next_va() + 4), RET])
+    rak_va = next_va()
+    place("func_raknet",
+          [STP_PRE, adrp(0, raknet_str_va & ~0xFFF, rak_va + 4),
+           add_imm(0, 0, raknet_str_va & 0xFFF),
+           bl_to(vas["func_offhand_slot"], rak_va + 12), RET])
 
     text = b"".join(struct.pack("<I", w) for w in words)
     # A version string inside the *executable* segment: libminecraftpe.so
@@ -115,8 +157,7 @@ def build_synthetic_elf(path: Path) -> dict[str, int]:
     text += b"\x00Version: 1.26.66.02\x00"
     assert len(text) <= RODATA_OFF - TEXT_OFF, "synthetic text overflows its segment"
 
-    rodata = (b"1.26.66.02\x00" * 3) + b"MinecraftPE 1.26.66.02\x00" + b"9.9.9\x00" \
-        + b"1.2.840.113549\x00" * 3  # OpenSSL OID noise must not win
+    rodata = rodata_prefix + raknet_str
 
     build_id = bytes(range(20))
     note = struct.pack("<III", 4, 20, 3) + b"GNU\x00" + build_id
@@ -137,6 +178,7 @@ def build_synthetic_elf(path: Path) -> dict[str, int]:
         ("_ZN14ClientInstance16getLocalPlayerEv", vas["func_a"], 32),
         ("_ZN7Weather14getRainLevelEv", vas["func_b"], 20),
         ("_ZN14ClientInstance5timerEv", TEXT_VA, 8),
+        ("_ZN7RakNet6RakPeer6UpdateEv", vas["func_raknet"], 20),
     ]
     dynsym = b""
     for name, value, size in syms:
@@ -216,6 +258,16 @@ def synthetic_defs() -> list[ex.SignatureDef]:
         # adjustment handling (resolved = match + 16)
         ex.SignatureDef("AdjustedThing", pattern_of(FUNC_F_WORDS, (0, 0)),
                         adjustment=16),
+        ex.SignatureDef("ActorGetOffhandSlot",
+                        pattern_of(SYNTHETIC_BODIES["func_offhand_slot"], (0, 0))),
+        ex.SignatureDef(
+            "ItemInHandRendererRenderFirstPerson",
+            pattern_of(SYNTHETIC_BODIES["func_first_person"], (0, 0))),
+        ex.SignatureDef(
+            "ItemInHandRendererRenderHand",
+            pattern_of(SYNTHETIC_BODIES["func_render_hand"], (0, 0))),
+        ex.SignatureDef("ItemInHandRenderOffhandItem", ""),
+        ex.SignatureDef("RaknetUpdate", ""),
     ]
 
 
@@ -362,6 +414,63 @@ class VersionAndTokensTest(unittest.TestCase):
             ["client", "instance", "local", "player"])
         self.assertEqual(ex.signature_tokens("RaknetUpdate"),
                          ["raknet", "update"])
+
+
+class ManualFinderTest(unittest.TestCase):
+    """The manual finder must locate EMPTY-pattern functions without a
+    disassembler/IDA - this is what runs for the user inside Colab."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.so_path = Path(cls._tmp.name) / "libminecraftpe.so"
+        cls.vas = build_synthetic_elf(cls.so_path)
+        cls.elf = ex.ElfFile(cls.so_path)
+        cls.results = [ex.analyse_signature(cls.elf, d, 5, 64)
+                       for d in synthetic_defs()]
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.elf.close()
+        cls._tmp.cleanup()
+
+    def test_offhand_candidate_ranked_first(self) -> None:
+        candidates = ex.manual_candidates_for(
+            self.elf, self.results, "ItemInHandRenderOffhandItem")
+        self.assertTrue(candidates)
+        top = candidates[0]
+        self.assertEqual(top.va, self.vas["func_offhand_candidate"])
+        self.assertIn(self.vas["func_first_person"], top.shared_callees)
+        self.assertIn(self.vas["func_offhand_slot"], top.shared_callees)
+        decoy = next(c for c in candidates
+                     if c.va == self.vas["func_decoy"])
+        self.assertLess(decoy.score, top.score)
+        self.assertIsNotNone(top.pattern)
+        assert top.pattern is not None
+        compiled = ex.compile_pattern(
+            ex.SignatureDef("ItemInHandRenderOffhandItem", top.pattern))
+        assert compiled is not None
+        self.assertEqual(ex.find_matches(self.elf, compiled, max_matches=2),
+                         [top.va])
+
+    def test_raknet_candidate_by_dynsym_and_string(self) -> None:
+        candidates = ex.manual_candidates_for(
+            self.elf, self.results, "RaknetUpdate")
+        self.assertTrue(candidates)
+        top = candidates[0]
+        self.assertEqual(top.va, self.vas["func_raknet"])
+        self.assertEqual(top.dynsym_name, "_ZN7RakNet6RakPeer6UpdateEv")
+        self.assertTrue(any("RakNet::Update" in s for s in top.strings),
+                        top.strings)
+        self.assertTrue(any("string xref" in e for e in top.evidence))
+
+    def test_xref_and_enclosing_function(self) -> None:
+        raknet_va = self.vas["func_raknet"]
+        self.assertEqual(
+            ex.enclosing_function_start(self.elf, raknet_va + 8), raknet_va)
+        starts = ex.find_function_starts(self.elf, TEXT_VA, TEXT_VA + 0x400)
+        self.assertIn(self.vas["func_offhand_candidate"], starts)
+        self.assertIn(raknet_va, starts)
 
 
 class RepoParsingTest(unittest.TestCase):

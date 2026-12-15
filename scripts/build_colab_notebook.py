@@ -185,7 +185,7 @@ def build_notebook(extractor_source: bytes) -> dict:
             "cmd = [sys.executable, str(EXTRACTOR_PATH),\n"
             "       '--so', str(SO_PATH),\n"
             "       '--repo', str(REPO_DIR),\n"
-            "       '--out-dir', str(OUT_DIR)]\n"
+            "       '--out-dir', str(OUT_DIR), '--manual-find']\n"
             "print(' '.join(cmd))\n"
             "proc = subprocess.run(cmd)\n"
             "print('exit code:', proc.returncode,\n"
@@ -194,7 +194,28 @@ def build_notebook(extractor_source: bytes) -> dict:
             "print('تم. النتائج في:', OUT_DIR)\n"
         ),
         md(
-            "## 5. نسخ النتائج إلى Drive وعرض الملخص"
+            "## 5. المرشحات اليدوية للـ signatures الفاضية (من غير IDA/Ghidra)\n"
+            "\n"
+            "للـ signatures اللي مالهاش pattern أصلًا (حاليًا `RaknetUpdate` و`ItemInHandRenderOffhandItem`)، "
+            "الأداة بتدوّر على الدالة بنفسها جوه Colab بثلاث طرق: أسماء الـ dynamic symbols، ومراجع النصوص اللي فيها كلمات مفتاحية "
+            "(مثل `offhand`)، وتحليل الجوار (دوال قريبة من دوال مشابهة محسومة وبتستدعي نفس الـ callees). "
+            "الخلية دي بتعرض أعلى مرشّح لكل واحدة مع أدلته والـ pattern المقترح — اقراها وابعت الـ report زي ما هو، والمراجعة والتطبيق بيتم برّه."
+        ),
+        code(
+            "manual = data_manual = json.loads((OUT_DIR / 'results.json').read_text(encoding='utf-8'))\n"
+            "for sid, candidates in manual.get('manual_candidates', {}).items():\n"
+            "    print('===', sid, '===')\n"
+            "    for cand in candidates[:3]:\n"
+            "        print(f\"  VA {cand['va']:#x} score {cand['score']}\")\n"
+            "        for ev in cand['evidence']:\n"
+            "            print('    -', ev)\n"
+            "        if cand.get('pattern'):\n"
+            "            print('    pattern:', cand['pattern'])\n"
+            "    if not candidates:\n"
+            "        print('  (لا مرشحات)')\n"
+        ),
+        md(
+            "## 6. نسخ النتائج إلى Drive وعرض الملخص"
         ),
         code(
             "import json\n"
@@ -222,16 +243,18 @@ def build_notebook(extractor_source: bytes) -> dict:
         md(
             "## الخطوات التالية\n"
             "\n"
-            "1. افتح `report.md` من مجلد `BetterTools_updates` في Drive: شوف قسم **`Manual queue`** — دول الـ signatures "
-            "اللي الأداة ما قدرتش تلاقي لها مقابل وحيد، ودي محتاجة بحث يدوي في IDA/Ghidra (الأداة بتكتب جنب كل واحدة "
-            "تلميحات من الـ dynamic symbols لو موجودة).\n"
+            "1. افتح `report.md` من مجلد `BetterTools_updates` في Drive: شوف قسم **`Manual finder candidates`** للـ signatures "
+            "الفاضية — المرشّح الأعلى في كل واحدة مكتوب مع أدلته (dynsym / string xrefs / shared callees مسماة) والـ pattern الجاهز. "
+            "وقسم **`Manual queue`** فيه أي signatures تانية ما قدرتش الأداة تلاقي لها مقابل وحيد.\n"
             "2. في `offsets_report.md` ركّز على الـ offsets بحالة **`NOT_FOUND`** — عمود `neighbours` بيوريك القيم القريبة "
             "اللي ظهرت فعلاً جوه الدوال المرتبطة، ودي أقوى مرشّحات الـ offsets المزاحة. أكّد كل تغيير في IDA/Ghidra قبل ما تعدّل الهيدرز.\n"
             "3. ابعت الملفات دي هنا في المحادثة (أو ارفعها على Drive واديني اللينك): `report.md` + `results.json` + "
             "`Signatures.updated.cpp` + اقتراحات تعديل الـ offsets اللي أكّدتها — وهطبّقها على الريبو (مع تحديث `Version.hpp` "
             "و`lip.toml` و`CHANGELOG.md`) بعد المراجعة.\n"
             "\n"
-            "> ملحوظة: النوت‑بوك بيقرأ الملف من Drive مباشرةً (`drive.mount`)، فمش محتاج ترفع الملف في أي حتة تانية. "
+            "> ملحوظة: مش محتاج لاب توب ولا IDA/Ghidra خالص — كل التحليل (بما فيه البحث اليدوي) بيتم هنا في Colab من الموبايل، "
+            "\n"
+            "> والنوت‑بوك بيقرأ الملف من Drive مباشرةً (`drive.mount`)، فمش محتاج ترفع الملف في أي حتة تانية. "
             "والتشغيل من الأول للآخر آمن وقابل للتكرار — بيكتب في مجلد جديد كل مرة.\n"
         ),
     ]

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Arabic guide for the workflow in `docs/colab-signature-update-ar.md`, and unit tests with a synthetic AArch64 ELF in `scripts/test_extract_signatures.py`.
 - Verified the current patterns against the `libminecraftpe.so` build stored on Drive (343,574,896 bytes, Build ID `c49cfa3e05869104c8915406b8865945b9d9c8a7`, analysed 2026-12-15): all 228 non-empty signatures still resolve uniquely (`OK_EXACT`) and no field offset is missing (`NOT_FOUND`: 0), so `Signatures.cpp` and the offset headers need no changes for this build; the two intentionally empty patterns (`RaknetUpdate`, `ItemInHandRenderOffhandItem`) remain a manual queue item.
 - Follow-up extractor runs on the same build confirm the result unchanged (228 `OK_EXACT`, 0 `NOT_FOUND`); Bedrock-shaped strings found in the library are content/schema versions (1.21.80, 1.21.90, 1.21.110, 1.21.120), so the build is tracked by Build ID rather than a string-derived game version.
+- Manual signature finder (`--manual-find`) for patterns that are still empty: locates candidate functions entirely inside Colab (dynamic-symbol names, keyword-string xrefs via ADRP+ADD/LDR-literal scan, and neighbourhood shared-callee analysis against resolved relatives) so no IDA/Ghidra workstation is required; ranked candidates with evidence and generated patterns are reported in `report.md`/`results.json`.
 
 ## [1.5.11] - 2026-12-15
 
