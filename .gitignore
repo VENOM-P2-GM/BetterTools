@@ -9,3 +9,6 @@ compile_commands.json
 *.mcmod
 *.zip
 lightdocs
+bettertools_update_output/
+BetterTools_updates/
+__pycache__/
