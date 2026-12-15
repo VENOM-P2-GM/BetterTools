@@ -857,17 +857,51 @@ def classify_offset(off: OffsetDef) -> str:
 _VERSION_RE = re.compile(rb"\d+\.\d+\.\d+(?:\.\d+)?")
 
 
+def _version_boundary_ok(blob: bytes, start: int, end: int) -> bool:
+    """Plausible string boundaries around a version match.
+
+    Used when scanning executable segments (libminecraftpe.so keeps its
+    .rodata inside the big R+X PT_LOAD), where raw code bytes produce many
+    coincidental digit/dot sequences.  A real version string is delimited
+    by a NUL/quote/space on at least one side and is not glued to another
+    digit or dot.
+    """
+    prev = blob[start - 1] if start > 0 else 0
+    nxt = blob[end] if end < len(blob) else 0
+    if prev in b"0123456789." or nxt in b"0123456789.":
+        return False
+    delimiters = (0, 34, 39, 32, 10, 13, 9)  # NUL " ' space LF CR TAB
+    return prev in delimiters or nxt in delimiters + (44, 59)  # , ;
+
+
 def find_version_candidates(elf: ElfFile, top: int = 10) -> list[dict]:
     counts: collections.Counter = collections.Counter()
     first_off: dict[bytes, int] = {}
-    for seg in elf.segments:
-        if seg.ptype != PT_LOAD or seg.is_executable:
-            continue
-        blob = bytes(elf.mm[seg.offset:seg.offset + seg.filesz])
+    # Prefer the .rodata sections when the ELF still carries section
+    # headers (the optimised layout puts .rodata inside the executable
+    # PT_LOAD, so scanning only non-executable segments misses it).
+    sources: list[tuple[int, bytes, bool]] = []  # (file offset, blob, strict)
+    rodata_sections = [s for s in elf.sections
+                       if s.name.startswith(".rodata") and s.size]
+    if rodata_sections:
+        for sec in rodata_sections:
+            sources.append((sec.offset,
+                            bytes(elf.mm[sec.offset:sec.offset + sec.size]),
+                            False))
+    else:
+        for seg in elf.segments:
+            if seg.ptype != PT_LOAD:
+                continue
+            sources.append((seg.offset,
+                            bytes(elf.mm[seg.offset:seg.offset + seg.filesz]),
+                            seg.is_executable))
+    for base_off, blob, strict in sources:
         for m in _VERSION_RE.finditer(blob):
+            if strict and not _version_boundary_ok(blob, m.start(), m.end()):
+                continue
             ver = m.group(0)
             counts[ver] += 1
-            first_off.setdefault(ver, seg.offset + m.start())
+            first_off.setdefault(ver, base_off + m.start())
     out: list[dict] = []
     for ver, count in counts.most_common(top):
         off = first_off[ver]
@@ -885,7 +919,16 @@ _TOKEN_SPLIT_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
 
 def signature_tokens(sid: str) -> list[str]:
-    return [t.lower() for t in _TOKEN_SPLIT_RE.split(sid) if len(t) >= 4]
+    # Long tokens only (>=5 chars), de-duplicated: short tokens such as
+    # "Item"/"In"/"Hand" (and repeated tokens) produced false-positive
+    # dynsym hints (e.g. breakpad's ExceptionHandler for
+    # ItemInHandRenderOffhandItem) on a real libminecraftpe.so run.
+    tokens: list[str] = []
+    for token in _TOKEN_SPLIT_RE.split(sid):
+        lowered = token.lower()
+        if len(lowered) >= 5 and lowered not in tokens:
+            tokens.append(lowered)
+    return tokens
 
 
 def dynsym_hints(elf: ElfFile, sid: str, limit: int = 3) -> list[dict]:

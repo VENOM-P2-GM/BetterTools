@@ -99,3 +99,18 @@ python3 scripts/test_extract_signatures.py
 
 الاختبارات بتبني ELF صغير مُصنّع يحاكي تغييرات نسخة جديدة (تغيّر registers/immediates،
 وتغيّرات PC-relative، وduplicates) وبتتحقق من كل الحالات، إضافة إلى تحليل ملفات الريبو الحقيقية.
+
+## نتيجة التحقق على الملف الحالي في Drive (2026-12-15)
+
+تم تشغيل النوت‑بوك على `libminecraftpe.so` الحالي في Drive وكانت النتيجة:
+
+- الحجم: 343,574,896 بايت — Build ID: `c49cfa3e05869104c8915406b8865945b9d9c8a7`
+- الـ signatures: **228 من 228** الـ patterns غير الفاضية `OK_EXACT` (كل واحدة بتلاقي مكانًا وحيدًا)،
+  و2 فاضيين (`RaknetUpdate` و`ItemInHandRenderOffhandItem`) لسه محتاجين pattern يدوي.
+  يعني الملف ده هو نفس البناء اللي الـ patterns الحالية في `Signatures.cpp` معمولة له أصلًا —
+  **مفيش أي تعديل مطلوب**، وبالتالي لم يُنتَج ملف `Signatures.updated.cpp`.
+- الـ offsets (من 247 ثابت): 62 `FOUND_IN_MAPPED_FUNCTION`، و129 `FOUND_GLOBALLY_ONLY`، و**0 `NOT_FOUND`**،
+  و56 `SKIPPED_NON_FIELD`. مفيش offset واحد اختفى من البناء ده، فالهيدرز الحالية سليمة كما هي.
+
+لو نزلت نسخة لعبة أحدث فعلًا لاحقًا، شغّل نفس النوت‑بوك عليها: أي `RELAXED_UNIQUE` هيظهر في
+`Signatures.updated.cpp` جاهز للمراجعة والدمج.

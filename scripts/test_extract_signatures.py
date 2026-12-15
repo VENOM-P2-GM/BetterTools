@@ -109,6 +109,10 @@ def build_synthetic_elf(path: Path) -> dict[str, int]:
     place("func_f", func_f)
 
     text = b"".join(struct.pack("<I", w) for w in words)
+    # A version string inside the *executable* segment: libminecraftpe.so
+    # keeps .rodata in its big R+X PT_LOAD, so the scan must not skip
+    # executable segments outright (strict-boundary mode).
+    text += b"\x00Version: 1.26.66.02\x00"
     assert len(text) <= RODATA_OFF - TEXT_OFF, "synthetic text overflows its segment"
 
     rodata = (b"1.26.66.02\x00" * 3) + b"MinecraftPE 1.26.66.02\x00" + b"9.9.9\x00"
@@ -288,7 +292,7 @@ class SyntheticElfTest(unittest.TestCase):
         candidates = ex.find_version_candidates(self.elf)
         self.assertTrue(candidates)
         self.assertEqual(candidates[0]["version"], "1.26.66.02")
-        self.assertGreaterEqual(candidates[0]["count"], 4)
+        self.assertGreaterEqual(candidates[0]["count"], 5)
 
     def test_dynsym_hint(self) -> None:
         hints = ex.dynsym_hints(self.elf, "ClientInstanceGetLocalPlayer")
@@ -326,6 +330,26 @@ class DecoderTest(unittest.TestCase):
         shifted = 0x91400000 | (0x123 << 10) | (1 << 5) | 0  # ADD sh=1
         self.assertEqual(ex.decode_addsub_imm(shifted), 0x123 << 12)
         self.assertIsNone(ex.decode_addsub_imm(RET))
+
+
+class VersionAndTokensTest(unittest.TestCase):
+    def test_version_boundary(self) -> None:
+        ok = ex._version_boundary_ok
+        self.assertTrue(ok(b"\x001.26.66.02\x00", 1, 11))
+        self.assertTrue(ok(b' "version":"1.2.3"', 12, 17))
+        self.assertFalse(ok(b"\x011.2.3\x99", 1, 6))      # code garbage
+        self.assertFalse(ok(b"a1.2.3b", 1, 6))              # glued to letters
+        self.assertFalse(ok(b"\x001.2.3.4.5\x00", 1, 6))  # longer number
+
+    def test_signature_tokens(self) -> None:
+        self.assertEqual(
+            ex.signature_tokens("ItemInHandRenderOffhandItem"),
+            ["render", "offhand"])
+        self.assertEqual(
+            ex.signature_tokens("ClientInstanceGetLocalPlayer"),
+            ["client", "instance", "local", "player"])
+        self.assertEqual(ex.signature_tokens("RaknetUpdate"),
+                         ["raknet", "update"])
 
 
 class RepoParsingTest(unittest.TestCase):
