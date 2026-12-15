@@ -994,6 +994,30 @@ MANUAL_KEYWORDS: dict[str, list[str]] = {
     "ItemInHandRenderOffhandItem": ["offhand"],
 }
 
+# Evidence strength per keyword.  Generic words ("update", "render", ...)
+# appear in thousands of unrelated dynsym names (cohtml/v8/webrtc), so a
+# hit on them alone must barely score; distinctive words are strong.
+_SPECIFIC_KEYWORD_WEIGHTS: dict[str, int] = {
+    "raknet": 60,
+    "rakpeer": 60,
+    "offhand": 50,
+    "mainhand": 40,
+    "firstperson": 40,
+    "nametag": 50,
+}
+
+
+def _keyword_weight(keyword: str) -> int:
+    lowered = keyword.lower()
+    if lowered in _SPECIFIC_KEYWORD_WEIGHTS:
+        return _SPECIFIC_KEYWORD_WEIGHTS[lowered]
+    return 30 if len(lowered) >= 8 else 8
+
+
+def _dynsym_base_key(name: str) -> str:
+    """Collapse C1/C2/D1/D2 constructor/destructor aliases to one key."""
+    return re.sub(r"([CD])[12](?=E)", r"\1*", name)
+
 
 def _camel_tokens(sid: str) -> list[str]:
     return [t for t in _TOKEN_SPLIT_RE.split(sid) if len(t) >= 2]
@@ -1243,6 +1267,8 @@ class ManualCandidate:
     evidence: list[str] = field(default_factory=list)
     shared_callees: list[int] = field(default_factory=list)
     dynsym_name: str | None = None
+    bl_callers: int = 0
+    called_by_related: list[str] = field(default_factory=list)
     strings: list[str] = field(default_factory=list)
     pattern: str | None = None
     pattern_length: int | None = None
@@ -1253,6 +1279,8 @@ class ManualCandidate:
                 "evidence": self.evidence,
                 "shared_callees_va": self.shared_callees,
                 "dynsym_name": self.dynsym_name,
+                "bl_callers": self.bl_callers,
+                "called_by_related": self.called_by_related,
                 "strings": self.strings,
                 "pattern": self.pattern,
                 "pattern_length": self.pattern_length,
@@ -1298,6 +1326,68 @@ def disasm_preview(elf: ElfFile, va: int, count: int = 16) -> list[str]:
                 for i in range(len(raw) // 4)]
 
 
+def bl_callers_map(elf: ElfFile,
+                   targets: set[int]) -> dict[int, list[int]]:
+    """Caller instruction VAs for BLs targeting any of ``targets``.
+
+    One pass over the scanned segments (NumPy-accelerated when available).
+    A real function entry is normally BL-targeted from somewhere; a
+    mid-function false start usually is not, which makes this a useful
+    entry-ness check.  Keys are instruction VAs, not yet mapped back to
+    enclosing functions.
+    """
+    out: dict[int, list[int]] = collections.defaultdict(list)
+    if not targets:
+        return {}
+    if _np is not None:
+        _bl_callers_numpy(elf, targets, out)
+    else:
+        _bl_callers_scalar(elf, targets, out)
+    return dict(out)
+
+
+def _bl_callers_scalar(elf: ElfFile, targets: set[int],
+                       out: dict[int, list[int]]) -> None:
+    for seg in elf.scanned_segments:
+        pos = seg.offset
+        seg_end = seg.offset + seg.filesz
+        while pos + 4 <= seg_end:
+            word = struct.unpack_from(elf.endian + "I", elf.mm, pos)[0]
+            pc = seg.vaddr + (pos - seg.offset)
+            target = decode_bl_target(word, pc)
+            if target is not None and target in targets:
+                out[target].append(pc)
+            pos += 4
+
+
+def _bl_callers_numpy(elf: ElfFile, targets: set[int],
+                      out: dict[int, list[int]]) -> None:
+    wanted = _np.array(sorted(targets), dtype=_np.int64)
+    chunk = 16 * 1024 * 1024
+    dtype = "<u4" if elf.endian == "<" else ">u4"
+    for seg in elf.scanned_segments:
+        seg_start, seg_end = seg.offset, seg.offset + seg.filesz
+        for pos in range(seg_start, seg_end - 3, chunk):
+            n = min(chunk, seg_end - pos)
+            n -= n % 4
+            if n <= 0:
+                break
+            w = _np.frombuffer(elf.mm[pos:pos + n], dtype=dtype).astype(_np.uint32)
+            base_pc = seg.vaddr + (pos - seg_start)
+            pcs = base_pc + _np.arange(len(w), dtype=_np.int64) * 4
+            idx = _np.nonzero(((w >> _np.uint32(26)) & _np.uint32(0x3F))
+                              == _np.uint32(0b100101))[0]
+            if not len(idx):
+                continue
+            imm = w[idx].astype(_np.int64) & _np.int64(0x3FFFFFF)
+            imm = _np.where(imm & _np.int64(0x2000000),
+                            imm - _np.int64(0x4000000), imm)
+            tgts = pcs[idx] + (imm << 2)
+            hit = _np.nonzero(_np.isin(tgts, wanted))[0]
+            for h in hit:
+                out[int(tgts[h])].append(int(pcs[idx[h]]))
+
+
 def manual_candidates_for(elf: ElfFile, results: list, sid: str,
                           max_candidates: int = 12) -> list[ManualCandidate]:
     keywords = MANUAL_KEYWORDS.get(
@@ -1309,20 +1399,36 @@ def manual_candidates_for(elf: ElfFile, results: list, sid: str,
             pool[va] = ManualCandidate(va=va, score=0)
         return pool[va]
 
-    # (a) Dynamic symbols containing a keyword.
+    # (a) Dynamic symbols containing a keyword.  Scoring is weighted by
+    # keyword specificity and C1/C2 alias pairs at the same VA count once
+    # (a bare "update" hit must not outrank raknet/rakpeer evidence).
+    seen_dynsym_bases: dict[int, set[str]] = {}
     for sym in elf.dynsym:
         if not sym["value"]:
             continue
         lowered = sym["name"].lower()
         hits = [k for k in keywords if k in lowered]
-        if hits:
-            cand = entry(sym["value"])
-            cand.score += 50 + 15 * len(hits)
+        if not hits:
+            continue
+        va = sym["value"]
+        base_key = _dynsym_base_key(sym["name"])
+        seen = seen_dynsym_bases.setdefault(va, set())
+        if base_key in seen:
+            continue
+        seen.add(base_key)
+        cand = entry(va)
+        cand.score += (sum(_keyword_weight(k) for k in hits)
+                       + 10 * (len(hits) - 1))
+        if cand.dynsym_name is None:
             cand.dynsym_name = sym["name"]
-            cand.evidence.append(f"dynsym hit ({', '.join(hits)}): {sym['name']}")
+        cand.evidence.append(f"dynsym hit ({', '.join(hits)}): {sym['name']}")
 
-    # (b) Xrefs to keyword strings -> enclosing function.
-    found_strings = strings_with_keywords(elf, keywords)
+    # (b) Xrefs to keyword strings -> enclosing function.  Only specific
+    # keywords are used here: a generic word like "update" matches
+    # thousands of unrelated strings and would flood the candidate pool.
+    string_keywords = [k for k in keywords if _keyword_weight(k) >= 30] \
+        or keywords
+    found_strings = strings_with_keywords(elf, string_keywords, limit=200)
     if found_strings:
         xref_map = find_xrefs_to_any(elf, {va for va, _t in found_strings})
         text_by_va = dict(found_strings)
@@ -1338,7 +1444,10 @@ def manual_candidates_for(elf: ElfFile, results: list, sid: str,
                     # xrefs to the same string (e.g. 21 hits for one format
                     # string in neighbouring small functions) must not
                     # drown out neighbourhood evidence.
-                    cand.score += 30 if not cand.strings else 10
+                    kw_hits = sum(1 for k in string_keywords
+                                    if k in text.lower())
+                    cand.score += (30 if not cand.strings
+                                   else 15 if kw_hits >= 2 else 10)
                     cand.strings.append(text)
                 else:
                     cand.score += 1
@@ -1348,16 +1457,21 @@ def manual_candidates_for(elf: ElfFile, results: list, sid: str,
 
     # (c) Neighbourhood: functions near resolved relatives sharing callees.
     related = related_signatures(results, sid)
+    related_caller_names: dict[int, set[str]] = {}
     if related:
         related_vas = {r.resolved_va for r in related if r.resolved_va}
         related_callees: collections.Counter = collections.Counter()
         for r in related:
             start = r.match_va if r.match_va is not None else r.resolved_va
-            related_callees.update(callees_in_function(elf, start))
+            callees_r = callees_in_function(elf, start)
+            related_callees.update(callees_r)
+            for target in callees_r:
+                related_caller_names.setdefault(target, set()).add(r.sid)
         lo = min(related_vas) - 0x30000
         hi = max(related_vas) + 0x30000
         resolved_vas = {r.resolved_va for r in results if r.resolved_va}
-        for va in find_function_starts(elf, lo, hi):
+        starts = find_function_starts(elf, lo, hi)
+        for start_idx, va in enumerate(starts):
             if va in resolved_vas:
                 continue
             cand = entry(va)
@@ -1369,10 +1483,45 @@ def manual_candidates_for(elf: ElfFile, results: list, sid: str,
                 score += 6 if target in related_vas else 2
             cand.score += score
             nearest = min(related_vas, key=lambda v: abs(v - va))
+            ev = (f"neighbourhood: {len(shared)} shared callee(s) with "
+                  f"related functions; nearest related at {nearest:#x} "
+                  f"({va - nearest:+#x})")
+            if start_idx + 1 < len(starts):
+                ev += f"; next start +{starts[start_idx + 1] - va:#x}"
+            cand.evidence.append(ev)
+
+    # (d) Callers: BL xrefs to candidates - entry-ness proof, with a
+    # strong boost when a resolved relative calls the candidate directly
+    # (e.g. RenderFirstPerson calling the offhand renderer).  This breaks
+    # ties inside clusters of nearby candidate starts.
+    caller_map = bl_callers_map(elf, set(pool))
+    for va, cand in pool.items():
+        callers = caller_map.get(va, [])
+        cand.bl_callers = len(callers)
+        named = sorted(related_caller_names.get(va, ()))
+        if named:
+            cand.called_by_related = named
+            cand.score += 80 * min(len(named), 2)
+            cand.evidence.append(f"called by related: {', '.join(named)}")
+        if callers:
+            cand.score += 15
+            examples = ", ".join(hexv(c) for c in callers[:3])
             cand.evidence.append(
-                f"neighbourhood: {len(shared)} shared callee(s) with related "
-                f"functions; nearest related at {nearest:#x} "
-                f"({va - nearest:+#x})")
+                f"BL callers: {len(callers)} (e.g. {examples})")
+
+    def _evidence_rank(ev: str) -> int:
+        if ev.startswith("called by related"):
+            return 0
+        if ev.startswith("BL callers"):
+            return 1
+        if ev.startswith("dynsym"):
+            return 2
+        if ev.startswith("string xref"):
+            return 3
+        return 4
+
+    for cand in pool.values():
+        cand.evidence.sort(key=_evidence_rank)
 
     ranked = sorted(pool.values(), key=lambda c: (-c.score, c.va))[:max_candidates]
     # Attach a ready-made unique pattern + preview to the top candidates.
@@ -1634,7 +1783,9 @@ def build_report(meta: dict, results: list[SigResult],
         lines.append("")
         lines.append("Ranked candidates for signatures that have no pattern yet, "
                      "found by dynamic symbols, keyword-string xrefs and "
-                     "neighbourhood callees shared with resolved relatives. "
+                     "neighbourhood callees shared with resolved relatives, and "
+             "BL callers (strongest when a resolved relative calls the "
+             "candidate directly). "
                      "Confirm the top hit from its evidence (shared callees are "
                      "named when they are themselves resolved signatures), then "
                      "use its generated pattern.")
@@ -1740,15 +1891,33 @@ def build_manual_summary(manual_map: dict,
         lines.append("| VA | score | evidence | pattern |")
         lines.append("|---|---|---|---|")
         for cand in candidates[:5]:
-            ev = "; ".join(cand.evidence[:2])
-            if len(ev) > 240:
-                ev = ev[:237] + "..."
+            ev = "; ".join(cand.evidence[:3])
+            if len(ev) > 320:
+                ev = ev[:317] + "..."
             if resolved_name_by_va and cand.shared_callees:
                 named = ", ".join(resolved_name_by_va.get(v, hexv(v))
                                   for v in cand.shared_callees[:12])
                 ev += f" | shared callees: {named}"
             lines.append(f"| {hexv(cand.va)} | {cand.score} | {ev} | "
                          f"`{cand.pattern or '-'}` |")
+        lines.append("")
+        lines.append("Best by evidence channel:")
+        lines.append("")
+        channels = [
+            ("called by related", lambda c: bool(c.called_by_related)),
+            ("dynsym (specific)", lambda c: bool(c.dynsym_name) and any(
+                k in c.dynsym_name.lower()
+                for k in ("raknet", "rakpeer", "offhand"))),
+            ("string xref", lambda c: bool(c.strings)),
+            ("neighbourhood", lambda c: bool(c.shared_callees)),
+            ("BL callers", lambda c: c.bl_callers > 0),
+        ]
+        for label, pred in channels:
+            best = next((c for c in candidates if pred(c)), None)
+            if best is not None:
+                lines.append(
+                    f"- {label}: {hexv(best.va)} (score {best.score}) "
+                    f"pattern `{best.pattern or '-'}`")
         lines.append("")
         top = candidates[0]
         if top.pattern:

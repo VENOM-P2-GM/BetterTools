@@ -143,7 +143,7 @@ def build_synthetic_elf(path: Path) -> dict[str, int]:
           [STP_PRE, bl_to(fp_va, cand_va + 4),
            bl_to(vas["func_offhand_slot"], cand_va + 8),
            ldr_uimm(2, 0, 0xA8), RET])
-    place("func_decoy", [STP_PRE, bl_to(vas["func_a"], next_va() + 4), RET])
+    place("func_decoy", [STP_PRE, bl_to(vas["func_offhand_candidate"], next_va() + 4), RET])
     rak_va = next_va()
     place("func_raknet",
           [STP_PRE, adrp(0, raknet_str_va & ~0xFFF, rak_va + 4),
@@ -179,6 +179,8 @@ def build_synthetic_elf(path: Path) -> dict[str, int]:
         ("_ZN7Weather14getRainLevelEv", vas["func_b"], 20),
         ("_ZN14ClientInstance5timerEv", TEXT_VA, 8),
         ("_ZN7RakNet6RakPeer6UpdateEv", vas["func_raknet"], 20),
+        ("_ZN6webrtc20NetworkControlUpdateC1Ev", vas["func_decoy"], 20),
+        ("_ZN6webrtc20NetworkControlUpdateC2Ev", vas["func_decoy"], 20),
     ]
     dynsym = b""
     for name, value, size in syms:
@@ -445,6 +447,9 @@ class ManualFinderTest(unittest.TestCase):
         decoy = next(c for c in candidates
                      if c.va == self.vas["func_decoy"])
         self.assertLess(decoy.score, top.score)
+        self.assertGreaterEqual(top.bl_callers, 1)
+        self.assertTrue(any("BL callers" in e for e in top.evidence),
+                        top.evidence)
         self.assertIsNotNone(top.pattern)
         assert top.pattern is not None
         compiled = ex.compile_pattern(
@@ -463,6 +468,25 @@ class ManualFinderTest(unittest.TestCase):
         self.assertTrue(any("RakNet::Update" in s for s in top.strings),
                         top.strings)
         self.assertTrue(any("string xref" in e for e in top.evidence))
+        decoy = next(c for c in candidates
+                     if c.va == self.vas["func_decoy"])
+        self.assertEqual(decoy.dynsym_name,
+                         "_ZN6webrtc20NetworkControlUpdateC1Ev")
+        self.assertEqual(
+            sum("dynsym hit" in e for e in decoy.evidence), 1)
+        self.assertLess(decoy.score, top.score)
+
+    def test_keyword_weights_alias_dedupe_and_bl_callers(self) -> None:
+        self.assertEqual(ex._keyword_weight("raknet"), 60)
+        self.assertEqual(ex._keyword_weight("update"), 8)
+        self.assertEqual(
+            ex._dynsym_base_key("_ZN6webrtc20NetworkControlUpdateC1Ev"),
+            ex._dynsym_base_key("_ZN6webrtc20NetworkControlUpdateC2Ev"))
+        callers = ex.bl_callers_map(
+            self.elf, {self.vas["func_first_person"]})
+        sites = callers[self.vas["func_first_person"]]
+        self.assertIn(self.vas["func_render_hand"] + 4, sites)
+        self.assertIn(self.vas["func_offhand_candidate"] + 4, sites)
 
     def test_xref_and_enclosing_function(self) -> None:
         raknet_va = self.vas["func_raknet"]
