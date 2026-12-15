@@ -592,53 +592,40 @@ bool versionAtLeast(int major, int minor, int patch) {
 // bettertools::sdk::offsets::ChatPacketPayload; it is validated at runtime
 // because a wrong guess would otherwise be written straight into the packet.
 
-// Builds a 1.26.70 chat TextPacket. The body is one variant
-// oneOf<MessageOnly, AuthorAndMessage, MessageAndParams>; alternative 1 is the
-// chat one, with the author string at payload +0x60 and the message at +0x78,
-// and the index at +0x98 is set to 1 after both strings are live so the
-// destructor tears down exactly what was built.
+// Builds a 1.26.70 chat TextPacket.
 //
-// Every write is checked first: a slot is only assigned when it is still zeroed
-// or already a short string that points at itself. That way a build whose
-// layout differs leaves the packet alone instead of laying a string over a live
-// pointer, which is what aborted the app twice.
+// The body is one variant; alternative 1 carries the author string at payload
+// +0x60 and the message at +0x78, and the index at +0x98 decides which
+// alternative the destructor tears down. The storage of an inactive alternative
+// is uninitialised, so the strings are placed with placement new instead of
+// being assigned over whatever bytes are there, and the index is written last:
+// a half-built packet then still looks empty to its own destructor.
 [[maybe_unused]] bool fillTextPacket12670(void* packet, const std::string& author,
                          const std::string& message) {
     namespace Text = bettertools::sdk::offsets::TextPacketPayload12670;
     auto* base = reinterpret_cast<unsigned char*>(packet) +
                  bettertools::sdk::offsets::Packet::Size;
 
-    // libc++ on Android keeps the reversed string layout: capacity at +0, with
-    // the low bit marking a heap allocation, and the data pointer at +0x10.
-    const auto slotWritable = [base](std::size_t offset) {
-        const unsigned char* slot = base + offset;
-        bool zeroed = true;
-        for (std::size_t i = 0; i < Text::StringSize; ++i) {
-            if (slot[i] != 0) {
-                zeroed = false;
-                break;
-            }
-        }
-        if (zeroed) return true;          // all-zero block reads as empty short
-        if ((slot[0] & 1u) != 0) return false;  // heap string, not ours to touch
-        std::uintptr_t data = 0;
-        std::memcpy(&data, slot + 0x10, sizeof(data));
-        const auto self = reinterpret_cast<std::uintptr_t>(slot);
-        return data >= self && data < self + Text::StringSize;
-    };
-    if (!slotWritable(Text::mAuthor) || !slotWritable(Text::mMessage)) {
-        logger().warn("CommentHotkey: TextPacket body is not shaped like alternative 1, not written");
+    auto* authorSlot = reinterpret_cast<std::string*>(base + Text::mAuthor);
+    auto* messageSlot = reinterpret_cast<std::string*>(base + Text::mMessage);
+    new (authorSlot) std::string(author);
+    new (messageSlot) std::string(message);
+
+    // Prove the two slots really are the strings we just built before letting
+    // the packet take ownership of them.
+    if (authorSlot->size() != author.size() || messageSlot->size() != message.size() ||
+        *messageSlot != message) {
+        logger().warn("CommentHotkey: TextPacket string slots did not take, not sent");
+        authorSlot->~basic_string();
+        messageSlot->~basic_string();
         return false;
     }
 
-    logger().debug("CommentHotkey: author at +0x{:x}", Text::mAuthor);
-    *reinterpret_cast<std::string*>(base + Text::mAuthor) = author;
-    logger().debug("CommentHotkey: message at +0x{:x}", Text::mMessage);
-    *reinterpret_cast<std::string*>(base + Text::mMessage) = message;
-
     auto* index = reinterpret_cast<std::int32_t*>(base + Text::mVariantIndex);
-    logger().debug("CommentHotkey: body index at +0x{:x} ({} -> 1)",
-                   Text::mVariantIndex, *index);
+    logger().debug("CommentHotkey: body index at +0x{:x} ({} -> 1), author +0x{:x} ({} bytes), "
+                   "message +0x{:x} ({} bytes)",
+                   Text::mVariantIndex, *index, Text::mAuthor, author.size(),
+                   Text::mMessage, message.size());
     *index = 1;
 
     logger().debug("CommentHotkey: type byte at +0x{:x} ({} -> 1, Chat)",
