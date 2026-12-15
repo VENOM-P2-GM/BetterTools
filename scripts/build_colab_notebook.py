@@ -202,8 +202,10 @@ def build_notebook(extractor_source: bytes) -> dict:
             "الخلية دي بتعرض أعلى مرشّح لكل واحدة مع أدلته والـ pattern المقترح — اقراها وابعت الـ report زي ما هو، والمراجعة والتطبيق بيتم برّه."
         ),
         code(
-            "manual = data_manual = json.loads((OUT_DIR / 'results.json').read_text(encoding='utf-8'))\n"
-            "for sid, candidates in manual.get('manual_candidates', {}).items():\n"
+            "import json\n"
+            "\n"
+            "data_manual = json.loads((OUT_DIR / 'results.json').read_text(encoding='utf-8'))\n"
+            "for sid, candidates in data_manual.get('manual_candidates', {}).items():\n"
             "    print('===', sid, '===')\n"
             "    for cand in candidates[:3]:\n"
             "        print(f\"  VA {cand['va']:#x} score {cand['score']}\")\n"
