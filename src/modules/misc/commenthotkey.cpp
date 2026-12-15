@@ -594,20 +594,36 @@ bool versionAtLeast(int major, int minor, int patch) {
 
 // Builds a 1.26.70 chat TextPacket.
 //
-// The body is one variant; alternative 1 carries the author string at payload
-// +0x60 and the message at +0x78, and the index at +0x98 decides which
-// alternative the destructor tears down. The storage of an inactive alternative
-// is uninitialised, so the strings are placed with placement new instead of
-// being assigned over whatever bytes are there, and the index is written last:
-// a half-built packet then still looks empty to its own destructor.
+// The packet is born in alternative 0 (MessageOnly) with one live string, and
+// the type byte at payload +0x58. Alternative 1 (AuthorAndMessage) reuses that
+// same storage for the author and adds the message after it, with the index at
+// payload +0x98 deciding which alternative the destructor tears down. So the
+// MessageOnly string is destroyed first, the two new strings are placed with
+// placement new, the type byte is set to Chat, and the index is written last:
+// a half-built packet then still looks empty to its own destructor, and the
+// type never disagrees with the body that goes out with it.
 [[maybe_unused]] bool fillTextPacket12670(void* packet, const std::string& author,
                          const std::string& message) {
     namespace Text = bettertools::sdk::offsets::TextPacketPayload12670;
     auto* base = reinterpret_cast<unsigned char*>(packet) +
                  bettertools::sdk::offsets::Packet::Size;
 
+    auto* index = reinterpret_cast<std::uint32_t*>(base + Text::mVariantIndex);
+    if (*index != 0) {
+        // Not the MessageOnly packet the factory hands out; the storage below
+        // would not be ours to reuse, so this build sends nothing instead.
+        logger().warn("CommentHotkey: TextPacket body index is {} not 0, not sent", *index);
+        return false;
+    }
+
     auto* authorSlot = reinterpret_cast<std::string*>(base + Text::mAuthor);
     auto* messageSlot = reinterpret_cast<std::string*>(base + Text::mMessage);
+
+    // The live MessageOnly::mMessage sits exactly where the author is about to
+    // go. Destroying it first is what keeps the swap leak-free; once the index
+    // flips to 1 the destructor only knows about the two strings below.
+    std::destroy_at(reinterpret_cast<std::string*>(base + Text::mMessageOnlyMessage));
+
     new (authorSlot) std::string(author);
     new (messageSlot) std::string(message);
 
@@ -621,7 +637,6 @@ bool versionAtLeast(int major, int minor, int patch) {
         return false;
     }
 
-    auto* index = reinterpret_cast<std::int32_t*>(base + Text::mVariantIndex);
     // The two slot addresses are logged so a log alone says which alternative
     // the packet really carries, even if the order of the strings is swapped.
     logger().debug("CommentHotkey: packet={} slots {} -> {} / {} -> {}", packet,
@@ -631,11 +646,12 @@ bool versionAtLeast(int major, int minor, int patch) {
                    "message +0x{:x} ({} bytes)",
                    Text::mVariantIndex, *index, Text::mAuthor, author.size(),
                    Text::mMessage, message.size());
-    *index = 1;
 
     logger().debug("CommentHotkey: type byte at +0x{:x} ({} -> 1, Chat)",
                    Text::mType, static_cast<int>(base[Text::mType]));
     base[Text::mType] = 1;
+
+    *index = 1;
     return true;
 }
 
@@ -765,9 +781,9 @@ void CommentHotkeyModule::sendChatMessage(const std::string& text) {
             logger().error("CommentHotkey: TextPacket allocation failed");
             return;
         }
-        // Vanilla clients leave the author empty for TextPacketType::Chat and
-        // let the server stamp the sender, so only the message is carried.
-        if (!fillTextPacket12670(modern.get(), std::string(), text)) {
+        // A Chat text packet carries the sender name the game itself would
+        // have sent; an empty author is only meaningful for the other types.
+        if (!fillTextPacket12670(modern.get(), author, text)) {
             dumpTextPacketLayout();
             logger().warn(
                 "CommentHotkey: TextPacket(9) not filled on {}; nothing sent.",

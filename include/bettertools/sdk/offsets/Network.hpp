@@ -66,13 +66,23 @@ inline constexpr std::size_t mEntriesEnd = 0x38;
 //
 // So on this build: type byte at payload +0x00, author +0x60, message +0x78,
 // index +0x98 (absolute 0xc8, confirmed twice).
+// TextPacket body for 1.26.70. The packet stores
+//   std::variant<MessageOnly, AuthorAndMessage> mBody;   // index at +0x98
+// MessageOnly owns a single string; AuthorAndMessage owns two, author then
+// message, over the *same* storage - writing the author into the MessageOnly
+// string's slot and the message after it is what switches alternatives.
+// TextPacketType sits at +0x58, immediately before the storage, and must agree
+// with the alternative or the serializer writes one body under another type.
 namespace TextPacketPayload12670 {
-inline constexpr std::size_t mType = 0x00;          // uint8, 1 == Chat
-inline constexpr std::size_t mAuthor = 0x60;        // std::string, alternative 1
-inline constexpr std::size_t mMessage = 0x78;       // std::string, alternative 1
-inline constexpr std::size_t mVariantIndex = 0x98;  // int32, -1 == none
+inline constexpr std::size_t mType = 0x58;                // uint8, 1 == Chat
+inline constexpr std::size_t mBody = 0x60;                // start of variant storage
+inline constexpr std::size_t mAuthor = 0x60;              // std::string, alt 1
+inline constexpr std::size_t mMessage = 0x78;             // std::string, alt 1
+inline constexpr std::size_t mMessageOnlyMessage = 0x60;  // std::string, alt 0
+inline constexpr std::size_t mVariantIndex = 0x98;        // uint32, 1 == AuthorAndMessage
 inline constexpr std::size_t StringSize = 24;
 }
+
 
 // Pre-1.26.70 layout this module was originally written against.
 namespace TextPacketPayload {
