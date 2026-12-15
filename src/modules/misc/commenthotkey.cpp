@@ -43,6 +43,11 @@ GetLocalPlayerFn g_getLocalPlayer = nullptr;
 GetNameTagFn g_getNameTag = nullptr;
 CreatePacketFn g_createPacket = nullptr;
 
+// Outgoing capture, installed on the packet sender in onFrame() and removed in
+// onDisable(). Defined with the rest of the diagnostics further down.
+void installPacketCapture(void* client);
+void removePacketCapture();
+
 bool resolvePacketFunctions() {
     if (!g_sendToServer) {
         g_sendToServer = reinterpret_cast<SendToServerFn>(
@@ -223,12 +228,18 @@ void CommentHotkeyModule::onInit() {
 }
 
 void CommentHotkeyModule::onDisable() {
+    removePacketCapture();
     // Nothing queued while the module was on should leak into a later enable.
     std::lock_guard<std::mutex> lock(m_mutex);
     m_pendingComments.clear();
 }
 
 void CommentHotkeyModule::onFrame() {
+    // Installed before anything else, so a message typed in the chat box is
+    // captured even if no button was pressed this session.
+    if (resolvePacketFunctions()) {
+        installPacketCapture(bettertools::core::gamehooks::clientInstance());
+    }
     // FrameEvent is published from the game's render thread, which is where
     // the network stack (and the packet factory) must be used. Button clicks
     // arrive on the launcher's UI thread, so they only queue the text here.
@@ -538,6 +549,107 @@ namespace {
 // packet instead of dropping the message.
 constexpr int kTextPacketId = 9;
 
+// Outgoing packet capture.
+//
+// Every offset in this file came from a destructor, a receive handler or an
+// upstream table, and none of those can say what the game puts in the chat
+// packet it sends itself. So the sender's sendToServer slot is swapped for a
+// thunk that logs any TextPacket leaving the client - the vanilla one, when the
+// player types in the chat box, included - and then calls the original. Nothing
+// is written to the packet, and a few captures are enough to read the layout
+// off the device instead of off a disassembly.
+void logPayloadRows(const char* tag, const void* packet, std::size_t size) {
+    const auto* bytes = reinterpret_cast<const unsigned char*>(packet) +
+                        bettertools::sdk::offsets::Packet::Size;
+    logger().debug("CommentHotkey: {} packet={} payload:", tag, packet);
+    for (std::size_t row = 0; row < size; row += 16) {
+        std::string line;
+        for (std::size_t i = 0; i < 16; ++i) {
+            char hex[3];
+            std::snprintf(hex, sizeof(hex), "%02x", bytes[row + i]);
+            line += hex;
+            line += ' ';
+        }
+        // Inline ASCII at the end of the row: a short string shows up as text.
+        for (std::size_t i = 0; i < 16; ++i) {
+            const unsigned char c = bytes[row + i];
+            line += (c >= 0x20 && c < 0x7f) ? static_cast<char>(c) : '.';
+        }
+        logger().debug("CommentHotkey:   +0x{:03x}: {}", row, line);
+    }
+}
+
+SendToServerFn g_nextSendToServer = nullptr;
+void** g_senderVtable = nullptr;
+void* g_senderObject = nullptr;
+std::vector<void*> g_captureVtable;
+void* g_textPacketVtable = nullptr;
+int g_capturedPackets = 0;
+int g_sentDumps = 0;
+constexpr int kMaxCapturedPackets = 4;
+
+void* captureSendToServer(void* self, void* packet) {
+    if (packet && g_textPacketVtable &&
+        *reinterpret_cast<void**>(packet) == g_textPacketVtable &&
+        g_capturedPackets < kMaxCapturedPackets) {
+        ++g_capturedPackets;
+        logPayloadRows("outgoing TextPacket", packet, 0x110);
+        const auto* base = reinterpret_cast<const unsigned char*>(packet) +
+                           bettertools::sdk::offsets::Packet::Size;
+        logger().debug(
+            "CommentHotkey:   capture: byte@0x00={} byte@0x50={} byte@0x58={} "
+            "byte@0x60={} index@0x98={}",
+            static_cast<int>(base[0x00]), static_cast<int>(base[0x50]),
+            static_cast<int>(base[0x58]), static_cast<int>(base[0x60]),
+            *reinterpret_cast<const std::uint32_t*>(base + 0x98));
+    }
+    return g_nextSendToServer ? g_nextSendToServer(self, packet) : nullptr;
+}
+
+void installPacketCapture(void* client) {
+    if (g_senderObject || !client) return;
+    void* sender = g_getPacketSender ? g_getPacketSender(client) : nullptr;
+    if (!sender || !g_sendToServer || !g_createPacket) return;
+
+    auto** vtable = *reinterpret_cast<void***>(sender);
+    if (!vtable) return;
+
+    // Find the slot that really holds sendToServer instead of trusting an index:
+    // the resolved function is in this table, and that also proves the vtable
+    // belongs to the sender this module already sends through.
+    int slot = -1;
+    for (int i = 0; i < 32 && vtable[i]; ++i) {
+        if (vtable[i] == reinterpret_cast<void*>(g_sendToServer)) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        logger().warn("CommentHotkey: sendToServer is not in the sender vtable, capture off");
+        return;
+    }
+
+    std::shared_ptr<void> probe = g_createPacket(kTextPacketId);
+    if (!probe) return;
+    g_textPacketVtable = *reinterpret_cast<void**>(probe.get());
+
+    g_captureVtable.assign(vtable, vtable + 32);
+    g_nextSendToServer = reinterpret_cast<SendToServerFn>(vtable[slot]);
+    g_captureVtable[slot] = reinterpret_cast<void*>(&captureSendToServer);
+    g_senderVtable = vtable;
+    g_senderObject = sender;
+    *reinterpret_cast<void**>(sender) = g_captureVtable.data();
+    logger().debug("CommentHotkey: capture on sender {} slot {} text packet vtable {}",
+                   sender, slot, g_textPacketVtable);
+}
+
+void removePacketCapture() {
+    if (!g_senderObject) return;
+    *reinterpret_cast<void**>(g_senderObject) = g_senderVtable;
+    g_senderObject = nullptr;
+    logger().debug("CommentHotkey: capture removed");
+}
+
 // The game reports its version in several shapes: "1.26.70", "v26.70",
 // "1.26.70.3". Only the first numeric groups are meaningful, and a build that
 // reports "26.70" means 1.26.70, so a leading group of 10 or more is read as
@@ -791,6 +903,10 @@ void CommentHotkeyModule::sendChatMessage(const std::string& text) {
             return;
         }
         logger().debug("CommentHotkey: transport 'TextPacket(9)' (1.26.70 body)");
+        if (g_sentDumps < 2) {
+            ++g_sentDumps;
+            logPayloadRows("sending TextPacket", modern.get(), 0x110);
+        }
         g_sendToServer(sender, modern.get());
         logger().debug("CommentHotkey: TextPacket send returned");
         return;
