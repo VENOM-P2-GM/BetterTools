@@ -1,6 +1,7 @@
 #include "ModuleRegistry.hpp"
 #include "hud/armorhud.hpp"
 #include "hud/inventoryhud.hpp"
+#include "hud/betterf3.hpp"
 #include "hud/crosshair.hpp"
 #include "visual/hitbox.hpp"
 #include "visual/hitrange.hpp"
@@ -60,6 +61,7 @@ void registerAllModules() {
     if (!registry.modules().empty()) return;
     registry.emplace<ArmorHudModule>();
     registry.emplace<InventoryHudModule>();
+    registry.emplace<BetterF3Module>();
     registry.emplace<CrosshairModule>();
     registry.emplace<HitboxModule>();
     registry.emplace<HitRangeModule>();

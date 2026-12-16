@@ -27,11 +27,11 @@ The same package also appears in LeviLauncher's **Resource Hub → LeviMC**.
 
 ## Modules
 
-BetterTools ships 11 modules, all configurable at runtime with persistent settings:
+BetterTools ships 12 modules, all configurable at runtime with persistent settings:
 
 **Visual:** Block Outline, Hitbox, HitRange, Damage Circle, Jump Circle, Wings
 
-**HUD:** ArmorHUD, Crosshair, Inventory HUD
+**HUD:** BetterF3, ArmorHUD, Crosshair, Inventory HUD
 
 **Misc:** HitSound, Command Hotkey
 
@@ -44,6 +44,8 @@ BetterTools ships 11 modules, all configurable at runtime with persistent settin
 **Damage Circle** and **Jump Circle** draw animated rings around the local player — on taking damage and on jumping — with configurable colors, thickness, and opacity.
 
 **Wings** renders a wing model on the player's back with several designs (Angel, Demon, Dragon, Fairy, and more), color controls, and flap speed.
+
+**BetterF3** adds a movable, configurable debug panel with FPS, precise and block coordinates, chunk coordinates, facing, yaw/pitch, dimension, movement speed, and crosshair-target information. Toggle individual rows, adjust text and colors, and place the panel in the HUD editor.
 
 **ArmorHUD** and **Inventory HUD** show equipment and inventory on screen with sizing, spacing, and color options; the Inventory HUD includes a shulker box preview.
 
