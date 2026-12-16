@@ -19,6 +19,8 @@ int main() {
     assert(position);
     assert(position->x == -1 && position->y == 64 && position->z == 16);
     assert(!blockPosition(1.0f, std::numeric_limits<float>::infinity(), 2.0f));
+    const auto screenshotBlock = blockPosition(-3.300f, 33.0f, -6.497f);
+    assert(screenshotBlock && screenshotBlock->x == -4 && screenshotBlock->y == 33 && screenshotBlock->z == -7);
 
     assert(chunkCoordinate(0) == 0);
     assert(chunkCoordinate(15) == 0);

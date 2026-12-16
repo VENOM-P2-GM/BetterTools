@@ -114,8 +114,15 @@ bool finiteVector(const bettertools::sdk::Vec3& value) {
     return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 }
 
-bool playerFeetPosition(SdkPlayer* player, bettertools::sdk::Vec3& position) {
+bool playerWorldPosition(SdkPlayer* player, bettertools::sdk::Vec3& position) {
     if (!usablePointer(player) || !usablePointer(player->stateVectorComponent())) return false;
+
+    // Use Bedrock's native actor position for XYZ so it matches the game's
+    // world-coordinate display. The AABB is only a fallback when that value
+    // is invalid; its minimum Y represents the feet position.
+    position = player->position();
+    if (finiteVector(position)) return true;
+
     const auto bounds = player->bounds();
     if (finiteVector(bounds.min) && finiteVector(bounds.max) &&
         bounds.max.x > bounds.min.x && bounds.max.y > bounds.min.y && bounds.max.z > bounds.min.z) {
@@ -123,8 +130,7 @@ bool playerFeetPosition(SdkPlayer* player, bettertools::sdk::Vec3& position) {
                     (bounds.min.z + bounds.max.z) * 0.5f};
         return true;
     }
-    position = player->position();
-    return finiteVector(position);
+    return false;
 }
 
 std::string compactText(std::string value, std::size_t maxCharacters) {
@@ -368,7 +374,7 @@ void BetterF3Module::updateWorldTelemetry(void* rawPlayer, std::chrono::steady_c
     }
 
     auto* player = static_cast<SdkPlayer*>(rawPlayer);
-    if (!playerFeetPosition(player, sample.position)) {
+    if (!playerWorldPosition(player, sample.position)) {
         m_lastLevel = nullptr;
         m_hasSpeedSample = false;
         m_speed = 0.0f;
