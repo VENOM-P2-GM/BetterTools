@@ -45,7 +45,7 @@ BetterTools ships 12 modules, all configurable at runtime with persistent settin
 
 **Wings** renders a wing model on the player's back with several designs (Angel, Demon, Dragon, Fairy, and more), color controls, and flap speed.
 
-**BetterF3** adds a movable, configurable debug panel with FPS, precise and block coordinates, chunk coordinates, facing, yaw/pitch, dimension, movement speed, and crosshair-target information. Toggle individual rows, adjust text and colors, and place the panel in the HUD editor.
+**BetterF3** adds a movable, configurable debug overlay with FPS, precise and block coordinates, chunk coordinates, facing, yaw/pitch, dimension, movement speed, and crosshair-target information. It uses a compact, color-coded layout with translucent per-line backgrounds and separate left/right columns. Toggle individual rows, tune its appearance, and place both columns in the HUD editor.
 
 **ArmorHUD** and **Inventory HUD** show equipment and inventory on screen with sizing, spacing, and color options; the Inventory HUD includes a shulker box preview.
 

@@ -11,6 +11,7 @@
 #include <pl/ModMenuConfig.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -25,11 +26,29 @@ namespace {
 
 constexpr char HudPositionX[] = "hudPosX";
 constexpr char HudPositionY[] = "hudPosY";
+constexpr char HudRightPositionX[] = "hudPosRightX";
+constexpr char HudRightPositionY[] = "hudPosRightY";
+constexpr char HudStyleVersion[] = "m_betterF3StyleVersion";
 constexpr char HudElementId[] = "bettertools.betterf3.panel";
-constexpr float PanelPadding = 7.0f;
-constexpr float AccentWidth = 3.0f;
-constexpr float RowGap = 3.0f;
+constexpr char HudTargetElementId[] = "bettertools.betterf3.target";
+constexpr float SpacerScale = 0.55f;
+constexpr float FallbackSurfaceWidth = 1920.0f;
 
+enum class ColorRole {
+    Label,
+    Value,
+    Emphasis,
+};
+
+struct TextTheme {
+    bool classicColors = true;
+    bool whiteText = false;
+    std::uint32_t accent = 0x55D7FFu;
+    std::uint32_t label = 0xAEBECDu;
+    std::uint32_t value = 0xF0F4F8u;
+};
+
+using DebugLine = betterf3::data::DebugLine;
 using GetLocalPlayerFn = bettertools::sdk::Player* (*)(bettertools::sdk::ClientInstance*);
 using GetDimensionIdFn = int (*)(bettertools::sdk::BlockSource*);
 GetLocalPlayerFn getLocalPlayer = nullptr;
@@ -49,8 +68,19 @@ std::uint32_t parseColor(std::string_view text, std::uint32_t fallback) {
 }
 
 std::uint32_t withOpacity(std::uint32_t color, float opacity) {
-    const auto alpha = static_cast<std::uint32_t>(std::clamp(opacity, 0.0f, 1.0f) * 255.0f);
+    const auto alpha = static_cast<std::uint32_t>(std::lround(std::clamp(opacity, 0.0f, 1.0f) * 255.0f));
     return (alpha << 24) | (color & 0x00FFFFFFu);
+}
+
+std::uint32_t styledColor(const TextTheme& theme, std::uint32_t reference, ColorRole role) {
+    if (theme.whiteText) return betterf3::data::ColorWhite;
+    if (theme.classicColors) return reference;
+    switch (role) {
+        case ColorRole::Label: return theme.label;
+        case ColorRole::Emphasis: return theme.accent;
+        case ColorRole::Value: return theme.value;
+    }
+    return theme.value;
 }
 
 std::string dimensionLabel(int dimensionId) {
@@ -69,6 +99,18 @@ std::string formatSpeed(float speed) {
     return text;
 }
 
+void appendGroupSpacer(std::vector<DebugLine>& lines, bool hasPreviousGroup, bool enabled) {
+    if (enabled && hasPreviousGroup && !lines.empty() && !lines.back().empty()) lines.emplace_back();
+}
+
+void addKeyValue(std::vector<DebugLine>& lines, std::string_view label, std::string value,
+                 std::uint32_t labelColor, std::uint32_t valueColor) {
+    DebugLine line;
+    line.add(std::string(label) + ": ", labelColor);
+    line.add(std::move(value), valueColor);
+    lines.push_back(std::move(line));
+}
+
 void addRectangle(std::vector<pl::modmenu::DrawCommand>& commands,
                   float x, float y, float width, float height, std::uint32_t color) {
     pl::modmenu::DrawCommand command{};
@@ -82,23 +124,59 @@ void addRectangle(std::vector<pl::modmenu::DrawCommand>& commands,
 }
 
 void addText(std::vector<pl::modmenu::DrawCommand>& commands,
-             float x, float baseline, float size, std::uint32_t color,
-             std::string text) {
+             float x, float y, float size, float width, float height,
+             std::uint32_t color, std::string text) {
     pl::modmenu::DrawCommand command{};
     command.type = pl::modmenu::DrawCommandType::Text;
     command.x = x;
-    command.y = baseline;
-    command.w = 0.0f;
+    command.y = y;
+    command.w = width + size * 2.0f;
+    command.h = height;
     command.size = size;
     command.color = color;
     command.text = std::move(text);
     commands.push_back(std::move(command));
 }
 
+void drawColumn(std::vector<pl::modmenu::DrawCommand>& commands,
+                const std::vector<DebugLine>& lines,
+                float x, float y, float width, bool rightAligned,
+                float fontSize, float lineHeight, float paddingX,
+                bool drawBackground, std::uint32_t backgroundColor,
+                bool shadowText, bool whiteText) {
+    const float shadowOffset = std::max(1.0f, fontSize * 0.09f);
+    for (const auto& line : lines) {
+        if (line.empty()) {
+            y += lineHeight * SpacerScale;
+            continue;
+        }
+
+        const float textWidth = line.measureWidth(fontSize);
+        const float rowWidth = textWidth + paddingX * 2.0f;
+        const float rowX = rightAligned ? x + width - rowWidth : x;
+        if (drawBackground) addRectangle(commands, rowX, y, rowWidth, lineHeight, backgroundColor);
+
+        float cursorX = rowX + paddingX;
+        for (const auto& span : line.spans) {
+            const float spanWidth = betterf3::data::approximateTextWidth(span.text, fontSize);
+            const std::uint32_t rgb = whiteText ? betterf3::data::ColorWhite : span.color;
+            const std::uint32_t foreground = withOpacity(rgb, 1.0f);
+            if (shadowText) {
+                addText(commands, cursorX + shadowOffset, y + shadowOffset,
+                        fontSize, spanWidth, lineHeight,
+                        betterf3::data::shadowColor(foreground), span.text);
+            }
+            addText(commands, cursorX, y, fontSize, spanWidth, lineHeight, foreground, span.text);
+            cursorX += spanWidth;
+        }
+        y += lineHeight;
+    }
+}
+
 } // namespace
 
 BetterF3Module::BetterF3Module()
-    : Module("BetterF3", "A configurable Bedrock debug HUD with live performance, coordinates, direction, and world details.") {}
+    : Module("BetterF3", "A BetterF3-inspired debug overlay with color-coded live performance, coordinates, and world details.") {}
 
 void BetterF3Module::onInit() {
     getLocalPlayer = reinterpret_cast<GetLocalPlayerFn>(
@@ -157,30 +235,54 @@ void BetterF3Module::updateSpeed(const void* level, const bettertools::sdk::Vec3
     m_lastSpeedSample = now;
 }
 
-void BetterF3Module::submitEditor(float width, float height, const Settings& config) const {
-    pl::modmenu::HudEditorElement element{};
-    element.elementId = HudElementId;
-    element.displayName = name;
-    element.positionKeyX = HudPositionX;
-    element.positionKeyY = HudPositionY;
-    element.x = config.x;
-    element.y = config.y;
-    element.width = std::max(1.0f, width);
-    element.height = std::max(1.0f, height);
-    element.gridSize = config.gridSize;
-    element.gridGap = config.gridGap;
-    element.snapThreshold = config.snapDistance;
-    element.snapFlags =
-        (config.snapGrid ? pl::modmenu::HudSnapGrid : pl::modmenu::HudSnapNone) |
-        (config.snapElements ? pl::modmenu::HudSnapElements : pl::modmenu::HudSnapNone) |
-        (config.snapCenter ? pl::modmenu::HudSnapScreenCenter : pl::modmenu::HudSnapNone);
-    pl::modmenu::submitHudEditorElements(moduleId, std::span(&element, 1));
+void BetterF3Module::submitEditor(float leftWidth, float leftHeight,
+                                  float rightX, float rightY, float rightWidth, float rightHeight,
+                                  bool showRight, const Settings& config) const {
+    std::array<pl::modmenu::HudEditorElement, 2> elements{};
+    const auto fillElement = [&](pl::modmenu::HudEditorElement& element, const char* id,
+                                 const char* label, const char* keyX, const char* keyY,
+                                 float x, float y, float width, float height) {
+        element.elementId = id;
+        element.displayName = label;
+        element.positionKeyX = keyX;
+        element.positionKeyY = keyY;
+        element.x = x;
+        element.y = y;
+        element.width = std::max(1.0f, width);
+        element.height = std::max(1.0f, height);
+        element.gridSize = config.gridSize;
+        element.gridGap = config.gridGap;
+        element.snapThreshold = config.snapDistance;
+        element.snapFlags =
+            (config.snapGrid ? pl::modmenu::HudSnapGrid : pl::modmenu::HudSnapNone) |
+            (config.snapElements ? pl::modmenu::HudSnapElements : pl::modmenu::HudSnapNone) |
+            (config.snapCenter ? pl::modmenu::HudSnapScreenCenter : pl::modmenu::HudSnapNone);
+    };
+
+    fillElement(elements[0], HudElementId, "BetterF3", HudPositionX, HudPositionY,
+                config.x, config.y, leftWidth, leftHeight);
+    std::size_t count = 1;
+    if (showRight) {
+        fillElement(elements[1], HudTargetElementId, "BetterF3 Target",
+                    HudRightPositionX, HudRightPositionY, rightX, rightY, rightWidth, rightHeight);
+        count = 2;
+    }
+    pl::modmenu::submitHudEditorElements(moduleId, std::span(elements.data(), count));
 }
 
 void BetterF3Module::onFrame() {
     const Settings config = settings();
     const auto now = std::chrono::steady_clock::now();
     updateFps(now);
+
+    auto surface = pl::modmenu::getHudSurfaceSize();
+    const float surfaceWidth = surface.width > 16.0f && std::isfinite(surface.width)
+        ? surface.width : FallbackSurfaceWidth;
+    const float fontSize = std::clamp(config.textSize, 8.0f, 24.0f);
+    const float lineHeight = std::ceil(fontSize * 1.38f);
+    const float paddingX = std::max(3.0f, fontSize * 0.28f);
+    const float marginX = std::max(6.0f, fontSize * 0.5f);
+    const float sectionGap = std::max(8.0f, lineHeight * 0.55f);
 
     auto* client = static_cast<bettertools::sdk::ClientInstance*>(
         bettertools::core::gamehooks::clientInstance());
@@ -190,7 +292,22 @@ void BetterF3Module::onFrame() {
         m_hasSpeedSample = false;
         m_speed = 0.0f;
         pl::modmenu::submitDrawCommands(moduleId, std::span<const pl::modmenu::DrawCommand>{});
-        submitEditor(176.0f, config.textSize + PanelPadding * 2.0f, config);
+
+        constexpr float placeholderLeftWidth = 176.0f;
+        const float placeholderLeftHeight = lineHeight;
+        const float placeholderRightWidth = betterf3::data::approximateTextWidth("Target: None", fontSize) +
+                                            paddingX * 2.0f;
+        float rightX = config.rightX >= 0.0f
+            ? config.rightX : surfaceWidth - marginX - placeholderRightWidth;
+        float rightY = config.rightY >= 0.0f ? config.rightY : config.y;
+        if (config.showTarget && config.rightX < 0.0f &&
+            rightX < config.x + placeholderLeftWidth + sectionGap) {
+            rightX = config.x;
+            rightY = std::max(rightY, config.y + placeholderLeftHeight + sectionGap);
+        }
+        submitEditor(placeholderLeftWidth, placeholderLeftHeight,
+                     rightX, rightY, placeholderRightWidth, lineHeight,
+                     config.showTarget, config);
         return;
     }
 
@@ -200,7 +317,20 @@ void BetterF3Module::onFrame() {
         m_hasSpeedSample = false;
         m_speed = 0.0f;
         pl::modmenu::submitDrawCommands(moduleId, std::span<const pl::modmenu::DrawCommand>{});
-        submitEditor(176.0f, config.textSize + PanelPadding * 2.0f, config);
+        constexpr float placeholderLeftWidth = 176.0f;
+        const float placeholderRightWidth = betterf3::data::approximateTextWidth("Target: None", fontSize) +
+                                            paddingX * 2.0f;
+        float rightX = config.rightX >= 0.0f
+            ? config.rightX : surfaceWidth - marginX - placeholderRightWidth;
+        float rightY = config.rightY >= 0.0f ? config.rightY : config.y;
+        if (config.showTarget && config.rightX < 0.0f &&
+            rightX < config.x + placeholderLeftWidth + sectionGap) {
+            rightX = config.x;
+            rightY = std::max(rightY, config.y + lineHeight + sectionGap);
+        }
+        submitEditor(placeholderLeftWidth, lineHeight,
+                     rightX, rightY, placeholderRightWidth, lineHeight,
+                     config.showTarget, config);
         return;
     }
 
@@ -219,85 +349,146 @@ void BetterF3Module::onFrame() {
         if (usablePointer(region) && getDimensionId) dimensionId = getDimensionId(region);
     }
 
-    std::vector<BetterF3Module::Row> rows;
-    rows.reserve(9);
-    if (config.showFps) rows.emplace_back("FPS", std::to_string(m_fps));
-    if (config.showCoordinates) {
-        rows.emplace_back("XYZ", betterf3::data::formatCoordinates(position.x, position.y, position.z));
+    const TextTheme theme{
+        config.classicColors,
+        config.whiteText,
+        parseColor(config.accentColor, 0xFF55D7FFu) & 0x00FFFFFFu,
+        parseColor(config.labelColor, 0xFFAEBECDu) & 0x00FFFFFFu,
+        parseColor(config.textColor, 0xFFF0F4F8u) & 0x00FFFFFFu,
+    };
+    const auto color = [&](std::uint32_t reference, ColorRole role) {
+        return styledColor(theme, reference, role);
+    };
+
+    std::vector<DebugLine> leftLines;
+    std::vector<DebugLine> rightLines;
+    bool hasLeftGroup = false;
+
+    if (config.showFps) {
+        DebugLine line;
+        line.add(std::to_string(m_fps) + " fps",
+                 color(betterf3::data::fpsColor(m_fps), ColorRole::Emphasis));
+        leftLines.push_back(std::move(line));
+        hasLeftGroup = true;
     }
-    if (config.showBlockCoordinates && block) {
-        rows.emplace_back("Block", std::to_string(block->x) + ", " + std::to_string(block->y) + ", " + std::to_string(block->z));
+
+    const bool showBlock = config.showBlockCoordinates && block.has_value();
+    const bool showChunk = config.showChunkCoordinates && block.has_value();
+    const bool showCoordinateGroup = config.showCoordinates || showBlock || showChunk;
+    if (showCoordinateGroup) {
+        appendGroupSpacer(leftLines, hasLeftGroup, config.spaceModules);
+        if (config.showCoordinates) {
+            DebugLine line;
+            line.add("XYZ: ", color(betterf3::data::ColorCoordsName, ColorRole::Label));
+            line.add(betterf3::data::formatCoordinate(position.x) + "  ",
+                     color(betterf3::data::ColorCoordX, ColorRole::Emphasis));
+            line.add(betterf3::data::formatCoordinate(position.y) + "  ",
+                     color(betterf3::data::ColorCoordY, ColorRole::Emphasis));
+            line.add(betterf3::data::formatCoordinate(position.z),
+                     color(betterf3::data::ColorCoordZ, ColorRole::Emphasis));
+            leftLines.push_back(std::move(line));
+        }
+        if (showBlock) {
+            DebugLine line;
+            line.add("Block: ", color(betterf3::data::ColorCoordsName, ColorRole::Label));
+            line.add(std::to_string(block->x) + "  ", color(betterf3::data::ColorCoordX, ColorRole::Emphasis));
+            line.add(std::to_string(block->y) + "  ", color(betterf3::data::ColorCoordY, ColorRole::Emphasis));
+            line.add(std::to_string(block->z), color(betterf3::data::ColorCoordZ, ColorRole::Emphasis));
+            leftLines.push_back(std::move(line));
+        }
+        if (showChunk) {
+            const int chunkX = betterf3::data::chunkCoordinate(block->x);
+            const int chunkZ = betterf3::data::chunkCoordinate(block->z);
+            DebugLine line;
+            line.add("Chunk: ", color(betterf3::data::ColorChunksName, ColorRole::Label));
+            line.add(std::to_string(chunkX) + ", " + std::to_string(chunkZ),
+                     color(betterf3::data::ColorChunksValue, ColorRole::Emphasis));
+            leftLines.push_back(std::move(line));
+        }
+        hasLeftGroup = true;
     }
-    if (config.showChunkCoordinates && block) {
-        rows.emplace_back("Chunk", std::to_string(betterf3::data::chunkCoordinate(block->x)) + ", " +
-                                   std::to_string(betterf3::data::chunkCoordinate(block->z)));
+
+    const bool showLocationGroup =
+        (config.showFacing && hasRotation) || (config.showRotation && hasRotation) ||
+        config.showDimension || config.showSpeed;
+    if (showLocationGroup) {
+        appendGroupSpacer(leftLines, hasLeftGroup, config.spaceModules);
+        if (config.showFacing && hasRotation) {
+            addKeyValue(leftLines, "Facing", betterf3::data::facing(rotation.y),
+                        color(betterf3::data::ColorLocationName, ColorRole::Label),
+                        color(betterf3::data::ColorLocationValue, ColorRole::Value));
+        }
+        if (config.showRotation && hasRotation) {
+            addKeyValue(leftLines, "Rotation", betterf3::data::formatRotation(rotation.y, rotation.x),
+                        color(betterf3::data::ColorLocationName, ColorRole::Label),
+                        color(betterf3::data::ColorLocationValue, ColorRole::Value));
+        }
+        if (config.showDimension) {
+            addKeyValue(leftLines, "Dimension", dimensionLabel(dimensionId),
+                        color(betterf3::data::ColorLocationName, ColorRole::Label),
+                        color(betterf3::data::ColorLocationValue, ColorRole::Value));
+        }
+        if (config.showSpeed) {
+            addKeyValue(leftLines, "Speed", formatSpeed(m_speed),
+                        color(betterf3::data::ColorLocationName, ColorRole::Label),
+                        color(betterf3::data::ColorLocationValue, ColorRole::Value));
+        }
     }
-    if (config.showFacing && hasRotation) {
-        rows.emplace_back("Facing", betterf3::data::facing(rotation.y));
-    }
-    if (config.showRotation && hasRotation) {
-        rows.emplace_back("Rotation", betterf3::data::formatRotation(rotation.y, rotation.x));
-    }
-    if (config.showDimension) rows.emplace_back("Dimension", dimensionLabel(dimensionId));
-    if (config.showSpeed) rows.emplace_back("Speed", formatSpeed(m_speed));
+
     if (config.showTarget) {
-        std::string target = "None";
+        std::string targetLabel = "Target";
+        std::string targetValue = "None";
         auto* levelObject = player->level();
         auto* hit = usablePointer(levelObject) ? levelObject->storedHitResult() : nullptr;
         if (usablePointer(hit)) {
             if (hit->type() == 0) {
                 const auto targetBlock = hit->blockPosition();
-                target = "Block " + std::to_string(targetBlock.x) + ", " +
-                         std::to_string(targetBlock.y) + ", " + std::to_string(targetBlock.z);
+                targetLabel = "Targeted Block";
+                targetValue = std::to_string(targetBlock.x) + ", " +
+                              std::to_string(targetBlock.y) + ", " + std::to_string(targetBlock.z);
             } else if (hit->type() == 1) {
-                target = "Entity";
+                targetLabel = "Targeted Entity";
+                targetValue = "Entity";
             }
         }
-        rows.emplace_back("Target", std::move(target));
+        addKeyValue(rightLines, targetLabel, std::move(targetValue),
+                    color(betterf3::data::ColorTargetName, ColorRole::Label),
+                    color(betterf3::data::ColorTargetValue, ColorRole::Value));
     }
 
-    const float textSize = std::clamp(config.textSize, 8.0f, 24.0f);
-    const float lineHeight = textSize + RowGap;
-    const float contentX = config.x + PanelPadding + AccentWidth + 3.0f;
-    const float labelGap = std::max(6.0f, textSize * 0.45f);
-    const auto accentColor = parseColor(config.accentColor, 0xFF55D7FFu);
-    const auto textColor = parseColor(config.textColor, 0xFFF0F4F8u);
-    const auto labelColor = parseColor(config.labelColor, 0xFFAEBECDu);
-
-    float contentWidth = betterf3::data::approximateTextWidth("BETTERF3", textSize);
-    for (const auto& [label, value] : rows) {
-        const float rowWidth = betterf3::data::approximateTextWidth(label, textSize) + labelGap +
-                               betterf3::data::approximateTextWidth(value, textSize);
-        contentWidth = std::max(contentWidth, rowWidth);
+    const float leftWidth = betterf3::data::columnWidth(leftLines, fontSize, paddingX);
+    const float leftHeight = betterf3::data::columnHeight(leftLines, lineHeight, SpacerScale);
+    const float rightWidth = betterf3::data::columnWidth(rightLines, fontSize, paddingX);
+    const float rightHeight = betterf3::data::columnHeight(rightLines, lineHeight, SpacerScale);
+    float rightX = config.rightX >= 0.0f
+        ? config.rightX : surfaceWidth - marginX - rightWidth;
+    float rightY = config.rightY >= 0.0f ? config.rightY : config.y;
+    if (!rightLines.empty() && config.rightX < 0.0f && !leftLines.empty() &&
+        rightX < config.x + leftWidth + sectionGap) {
+        rightX = config.x;
+        rightY = std::max(rightY, config.y + leftHeight + sectionGap);
     }
-    const float panelWidth = PanelPadding * 2.0f + AccentWidth + 3.0f + contentWidth;
-    const float titleBaseline = config.y + PanelPadding + textSize;
-    const float dividerY = config.y + PanelPadding + lineHeight + 1.0f;
-    const float rowTop = dividerY + 4.0f;
-    const float panelHeight = (rowTop - config.y) + rows.size() * lineHeight + PanelPadding;
 
+    const std::uint32_t backgroundRgb = parseColor(
+        config.backgroundColor, 0xFF000000u | betterf3::data::ColorDefaultBackground);
+    const bool drawBackground = config.background && config.backgroundOpacity > 0.01f;
+    const std::uint32_t backgroundColor = withOpacity(backgroundRgb, config.backgroundOpacity);
     std::vector<pl::modmenu::DrawCommand> commands;
-    commands.reserve(4 + rows.size() * 2);
-    if (config.background) {
-        addRectangle(commands, config.x, config.y, panelWidth, panelHeight,
-                     withOpacity(0xFF101820u, config.backgroundOpacity));
+    commands.reserve((leftLines.size() + rightLines.size()) * 8);
+    if (!leftLines.empty()) {
+        drawColumn(commands, leftLines, config.x, config.y, leftWidth, false,
+                   fontSize, lineHeight, paddingX, drawBackground, backgroundColor,
+                   config.shadowText, config.whiteText);
     }
-    addRectangle(commands, config.x, config.y, AccentWidth, panelHeight,
-                 withOpacity(accentColor, config.background ? 1.0f : 0.9f));
-    addText(commands, contentX, titleBaseline, textSize, accentColor, "BETTERF3");
-    addRectangle(commands, contentX, dividerY, std::max(1.0f, contentWidth), 1.0f,
-                 withOpacity(accentColor, 0.42f));
-
-    float baseline = rowTop + textSize;
-    for (const auto& [label, value] : rows) {
-        addText(commands, contentX, baseline, textSize, labelColor, label);
-        const float valueX = contentX + betterf3::data::approximateTextWidth(label, textSize) + labelGap;
-        addText(commands, valueX, baseline, textSize, textColor, value);
-        baseline += lineHeight;
+    if (!rightLines.empty()) {
+        drawColumn(commands, rightLines, rightX, rightY, rightWidth, true,
+                   fontSize, lineHeight, paddingX, drawBackground, backgroundColor,
+                   config.shadowText, config.whiteText);
     }
 
     pl::modmenu::submitDrawCommands(moduleId, commands);
-    submitEditor(panelWidth, panelHeight, config);
+    submitEditor(leftWidth, leftHeight, rightX, rightY, rightWidth, rightHeight,
+                 config.showTarget, config);
 }
 
 void BetterF3Module::onDisable() {
@@ -310,7 +501,8 @@ void BetterF3Module::onMenuRegistered() {
     ConfigSchemaBuilder schema;
     schema.defaultCategory("information")
         .category("information", "Information", "Choose which live debug values to display")
-        .category("appearance", "Appearance", "Style the debug panel")
+        .category("appearance", "Appearance", "Match the compact BetterF3 overlay style")
+        .category("palette", "Custom Colors", "Used when Classic BetterF3 Colors is off")
         .category("editor", "HUD Editor", "Placement and snapping");
 
     const auto node = [](const char* key, const char* title, const char* category, ConfigControlTypeV2 type) {
@@ -322,54 +514,61 @@ void BetterF3Module::onMenuRegistered() {
         value.type = type;
         return value;
     };
-    const auto toggle = [&](const char* key, const char* title) {
-        auto value = node(key, title, "information", ConfigControlTypeV2::Toggle);
-        value.defaultValue = "true";
+    const auto toggle = [&](const char* key, const char* title, const char* category, const char* defaultValue) {
+        auto value = node(key, title, category, ConfigControlTypeV2::Toggle);
+        value.defaultValue = defaultValue;
         schema.node(std::move(value));
     };
-    toggle("m_showFps", "FPS");
-    toggle("m_showCoordinates", "Precise Coordinates");
-    toggle("m_showBlockCoordinates", "Block Coordinates");
-    toggle("m_showChunkCoordinates", "Chunk Coordinates");
-    toggle("m_showFacing", "Cardinal Direction");
-    toggle("m_showRotation", "Yaw and Pitch");
-    toggle("m_showDimension", "Dimension");
-    toggle("m_showSpeed", "Movement Speed");
-    toggle("m_showTarget", "Crosshair Target");
+    toggle("m_showFps", "FPS", "information", "true");
+    toggle("m_showCoordinates", "Precise Coordinates", "information", "true");
+    toggle("m_showBlockCoordinates", "Block Coordinates", "information", "true");
+    toggle("m_showChunkCoordinates", "Chunk Coordinates", "information", "true");
+    toggle("m_showFacing", "Cardinal Direction", "information", "true");
+    toggle("m_showRotation", "Yaw and Pitch", "information", "true");
+    toggle("m_showDimension", "Dimension", "information", "true");
+    toggle("m_showSpeed", "Movement Speed", "information", "true");
+    toggle("m_showTarget", "Crosshair Target", "information", "true");
 
-    auto background = node("m_background", "Panel Background", "appearance", ConfigControlTypeV2::Toggle);
-    background.defaultValue = "true";
-    schema.node(std::move(background));
+    toggle("m_background", "Line Backgrounds", "appearance", "true");
     auto opacity = node("m_backgroundOpacity", "Background Opacity", "appearance", ConfigControlTypeV2::SliderFloat);
     opacity.minValue = "0.05";
     opacity.maxValue = "1";
     opacity.step = "0.05";
     opacity.unit = "";
-    opacity.defaultValue = "0.62";
+    opacity.defaultValue = "0.44";
     opacity.visibleWhen = {{"m_background", ConfigConditionOpV2::Truthy, {}}};
     schema.node(std::move(opacity));
+    auto backgroundColor = node("m_backgroundColor", "Background Color", "appearance", ConfigControlTypeV2::Color);
+    backgroundColor.defaultValue = "#505050";
+    backgroundColor.colorAlpha = false;
+    schema.node(std::move(backgroundColor));
     auto textSize = node("m_textSize", "Text Size", "appearance", ConfigControlTypeV2::SliderFloat);
     textSize.minValue = "8";
     textSize.maxValue = "24";
     textSize.step = "1";
     textSize.unit = " px";
-    textSize.defaultValue = "12";
+    textSize.defaultValue = "14";
     schema.node(std::move(textSize));
-    auto accent = node("m_accentColor", "Accent Color", "appearance", ConfigControlTypeV2::Color);
+    toggle("m_shadowText", "Text Shadow", "appearance", "true");
+    toggle("m_whiteText", "White Text", "appearance", "false");
+    toggle("m_spaceModules", "Space Between Sections", "appearance", "true");
+    toggle("m_classicColors", "Classic BetterF3 Colors", "appearance", "true");
+
+    auto accent = node("m_accentColor", "Accent / Emphasis Color", "palette", ConfigControlTypeV2::Color);
     accent.defaultValue = "#55D7FF";
     accent.colorAlpha = false;
     schema.node(std::move(accent));
-    auto labels = node("m_labelColor", "Label Color", "appearance", ConfigControlTypeV2::Color);
+    auto labels = node("m_labelColor", "Label Color", "palette", ConfigControlTypeV2::Color);
     labels.defaultValue = "#AEBECD";
     labels.colorAlpha = false;
     schema.node(std::move(labels));
-    auto values = node("m_textColor", "Value Color", "appearance", ConfigControlTypeV2::Color);
+    auto values = node("m_textColor", "Value Color", "palette", ConfigControlTypeV2::Color);
     values.defaultValue = "#F0F4F8";
     values.colorAlpha = false;
     schema.node(std::move(values));
 
-    auto slider = [&](const char* key, const char* title, const char* min, const char* max,
-                      const char* step, const char* unit = "") {
+    const auto slider = [&](const char* key, const char* title, const char* min, const char* max,
+                            const char* step, const char* unit = "") {
         auto value = node(key, title, "editor", ConfigControlTypeV2::SliderFloat);
         value.minValue = min;
         value.maxValue = max;
@@ -380,15 +579,9 @@ void BetterF3Module::onMenuRegistered() {
     slider("m_gridSize", "Snap Grid Size", "1", "100", "1");
     slider("m_gridGap", "Snap Grid Gap", "0", "100", "1");
     slider("m_snapDistance", "Snap Distance", "1", "100", "1", " px");
-    auto snapGrid = node("m_snapGrid", "Snap to Grid", "editor", ConfigControlTypeV2::Toggle);
-    snapGrid.defaultValue = "true";
-    schema.node(std::move(snapGrid));
-    auto snapElements = node("m_snapElements", "Snap to HUD Elements", "editor", ConfigControlTypeV2::Toggle);
-    snapElements.defaultValue = "true";
-    schema.node(std::move(snapElements));
-    auto snapCenter = node("m_snapCenter", "Snap to Screen Center", "editor", ConfigControlTypeV2::Toggle);
-    snapCenter.defaultValue = "true";
-    schema.node(std::move(snapCenter));
+    toggle("m_snapGrid", "Snap to Grid", "editor", "true");
+    toggle("m_snapElements", "Snap to HUD Elements", "editor", "true");
+    toggle("m_snapCenter", "Snap to Screen Center", "editor", "true");
     schema.node(node("keybind", "Toggle Keybind", "information", ConfigControlTypeV2::Keybind));
 
     setConfigSchemaJson(moduleId, schema.toJson());
@@ -414,6 +607,8 @@ void BetterF3Module::loadConfig(const nlohmann::json& j) {
 
     readFloat(HudPositionX, m_settings.x, 0.0f, 4000.0f);
     readFloat(HudPositionY, m_settings.y, 0.0f, 4000.0f);
+    readFloat(HudRightPositionX, m_settings.rightX, -1.0f, 4000.0f);
+    readFloat(HudRightPositionY, m_settings.rightY, -1.0f, 4000.0f);
     readFloat("m_textSize", m_settings.textSize, 8.0f, 24.0f);
     readFloat("m_backgroundOpacity", m_settings.backgroundOpacity, 0.05f, 1.0f);
     readFloat("m_gridSize", m_settings.gridSize, 1.0f, 100.0f);
@@ -429,12 +624,32 @@ void BetterF3Module::loadConfig(const nlohmann::json& j) {
     readBool("m_showSpeed", m_settings.showSpeed);
     readBool("m_showTarget", m_settings.showTarget);
     readBool("m_background", m_settings.background);
+    readBool("m_shadowText", m_settings.shadowText);
+    readBool("m_whiteText", m_settings.whiteText);
+    readBool("m_spaceModules", m_settings.spaceModules);
+    readBool("m_classicColors", m_settings.classicColors);
     readBool("m_snapGrid", m_settings.snapGrid);
     readBool("m_snapElements", m_settings.snapElements);
     readBool("m_snapCenter", m_settings.snapCenter);
+    readString("m_backgroundColor", m_settings.backgroundColor);
     readString("m_accentColor", m_settings.accentColor);
     readString("m_textColor", m_settings.textColor);
     readString("m_labelColor", m_settings.labelColor);
+
+    // The pre-restyle defaults were 12 px text and 0.62 background opacity.
+    // Move those untouched defaults to the BetterF3-like defaults once, while
+    // preserving values the user had deliberately changed.
+    if (!j.contains(HudStyleVersion)) {
+        const auto hadLegacyDefault = [&](const char* key, float value) {
+            const auto it = j.find(key);
+            return it != j.end() && it->is_number() &&
+                   std::abs(it->get<float>() - value) < 0.001f;
+        };
+        if (hadLegacyDefault("m_textSize", 12.0f)) m_settings.textSize = 14.0f;
+        if (hadLegacyDefault("m_backgroundOpacity", 0.62f)) {
+            m_settings.backgroundOpacity = betterf3::data::DefaultBackgroundOpacity;
+        }
+    }
 }
 
 void BetterF3Module::saveConfig(nlohmann::json& j) {
@@ -442,6 +657,9 @@ void BetterF3Module::saveConfig(nlohmann::json& j) {
     std::lock_guard lock(m_mutex);
     j[HudPositionX] = m_settings.x;
     j[HudPositionY] = m_settings.y;
+    j[HudRightPositionX] = m_settings.rightX;
+    j[HudRightPositionY] = m_settings.rightY;
+    j[HudStyleVersion] = 2;
     j["m_textSize"] = m_settings.textSize;
     j["m_backgroundOpacity"] = m_settings.backgroundOpacity;
     j["m_gridSize"] = m_settings.gridSize;
@@ -457,9 +675,14 @@ void BetterF3Module::saveConfig(nlohmann::json& j) {
     j["m_showSpeed"] = m_settings.showSpeed;
     j["m_showTarget"] = m_settings.showTarget;
     j["m_background"] = m_settings.background;
+    j["m_shadowText"] = m_settings.shadowText;
+    j["m_whiteText"] = m_settings.whiteText;
+    j["m_spaceModules"] = m_settings.spaceModules;
+    j["m_classicColors"] = m_settings.classicColors;
     j["m_snapGrid"] = m_settings.snapGrid;
     j["m_snapElements"] = m_settings.snapElements;
     j["m_snapCenter"] = m_settings.snapCenter;
+    j["m_backgroundColor"] = m_settings.backgroundColor;
     j["m_accentColor"] = m_settings.accentColor;
     j["m_textColor"] = m_settings.textColor;
     j["m_labelColor"] = m_settings.labelColor;

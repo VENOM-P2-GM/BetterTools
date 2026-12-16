@@ -1,14 +1,13 @@
 #pragma once
 
 #include "../Module.hpp"
+#include "betterf3_data.hpp"
 
 #include <bettertools/sdk/Types.hpp>
 #include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <string>
-#include <utility>
-#include <vector>
 
 class BetterF3Module : public Module {
 public:
@@ -23,10 +22,12 @@ public:
 
 private:
     struct Settings {
-        float x = 16.0f;
-        float y = 18.0f;
-        float textSize = 12.0f;
-        float backgroundOpacity = 0.62f;
+        float x = 8.0f;
+        float y = 8.0f;
+        float rightX = -1.0f;
+        float rightY = -1.0f;
+        float textSize = 14.0f;
+        float backgroundOpacity = betterf3::data::DefaultBackgroundOpacity;
         float gridSize = 16.0f;
         float gridGap = 4.0f;
         float snapDistance = 12.0f;
@@ -40,21 +41,26 @@ private:
         bool showSpeed = true;
         bool showTarget = true;
         bool background = true;
+        bool shadowText = true;
+        bool whiteText = false;
+        bool spaceModules = true;
+        bool classicColors = true;
         bool snapGrid = true;
         bool snapElements = true;
         bool snapCenter = true;
+        std::string backgroundColor = "#505050";
         std::string accentColor = "#55D7FF";
         std::string textColor = "#F0F4F8";
         std::string labelColor = "#AEBECD";
     };
 
-    using Row = std::pair<std::string, std::string>;
-
     Settings settings() const;
     void updateFps(std::chrono::steady_clock::time_point now);
     void updateSpeed(const void* level, const bettertools::sdk::Vec3& position,
                      std::chrono::steady_clock::time_point now);
-    void submitEditor(float width, float height, const Settings& config) const;
+    void submitEditor(float leftWidth, float leftHeight,
+                      float rightX, float rightY, float rightWidth, float rightHeight,
+                      bool showRight, const Settings& config) const;
 
     mutable std::mutex m_mutex;
     Settings m_settings;

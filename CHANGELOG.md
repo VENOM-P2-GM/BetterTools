@@ -9,7 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Added the BetterF3 HUD panel with configurable performance, coordinate, direction, dimension, speed, and target rows plus HUD-editor placement.
+- Added the BetterF3 HUD module with configurable performance, coordinate, direction, dimension, speed, and target rows plus HUD-editor placement.
+
+### Changed
+
+- Restyled BetterF3 as a compact, color-coded overlay with translucent per-line backgrounds, section spacing, shadows, and independently placeable left/right columns.
 
 ## [1.5.11] - 2026-12-15
 
