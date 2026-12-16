@@ -1,10 +1,12 @@
 #pragma once
 
 #include "../Module.hpp"
+#include "betterf3_animation.hpp"
 #include "betterf3_data.hpp"
 #include "betterf3_telemetry.hpp"
 
 #include <bettertools/sdk/Types.hpp>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <mutex>
@@ -13,10 +15,13 @@
 class BetterF3Module : public Module {
 public:
     BetterF3Module();
+    ~BetterF3Module() override;
 
     void onInit() override;
+    void onEnable() override;
     void onFrame() override;
     void onDisable() override;
+    bool onKeyEvent(int keyCode, bool isDown) override;
     void onMenuRegistered() override;
     void loadConfig(const nlohmann::json& j) override;
     void saveConfig(nlohmann::json& j) override;
@@ -49,6 +54,7 @@ private:
         bool showNearbyEntities = true;
         bool showSystem = true;
         bool showTarget = true;
+        bool showF3Bottom = true;
         bool background = true;
         bool shadowText = true;
         bool whiteText = false;
@@ -100,6 +106,11 @@ private:
     };
 
     Settings settings() const;
+    void toggleOverlay() noexcept;
+    void setOverlayOpen(bool open) noexcept;
+    void onF3ButtonClick();
+    void registerOverlayButton();
+    void clearOverlay();
     void updateFps(std::chrono::steady_clock::time_point now);
     void updateSpeed(const void* level, const bettertools::sdk::Vec3& position,
                      std::chrono::steady_clock::time_point now);
@@ -112,6 +123,12 @@ private:
 
     mutable std::mutex m_mutex;
     Settings m_settings;
+    std::atomic<bool> m_overlayOpen{true};
+    std::atomic<bool> m_resetAnimator{true};
+    std::atomic<bool> m_overlaySubmitted{false};
+    std::atomic<bool> m_menuRegistered{false};
+    betterf3::animation::SlideAnimator m_overlayAnimator;
+    std::chrono::steady_clock::time_point m_lastFrameTime{};
 
     std::chrono::steady_clock::time_point m_fpsWindowStart{};
     std::uint32_t m_fpsFrameCount = 0;

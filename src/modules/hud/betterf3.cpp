@@ -3,6 +3,8 @@
 #include "betterf3_telemetry.hpp"
 
 #include "core/GameHooks.hpp"
+#include "config/ConfigManager.hpp"
+#include "../misc/overlay_button_style.hpp"
 #include <bettertools/Version.hpp>
 #include <bettertools/events/EventBus.hpp>
 #include <bettertools/events/LocalPlayerTickEvent.hpp>
@@ -46,8 +48,20 @@ constexpr char HudRightPositionY[] = "hudPosRightY";
 constexpr char HudStyleVersion[] = "m_betterF3StyleVersion";
 constexpr char HudElementId[] = "bettertools.betterf3.panel";
 constexpr char HudTargetElementId[] = "bettertools.betterf3.target";
+constexpr char F3ButtonId[] = "bettertools.BetterF3.F3";
+constexpr int AndroidKeyCodeF3 = 133;
 constexpr float SpacerScale = 0.55f;
 constexpr float FallbackSurfaceWidth = 1920.0f;
+
+constexpr char F3ButtonSvg[] = R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 54 54">
+    <rect x="1" y="1" width="52" height="52" rx="4" fill="#262626" fill-opacity="0.82" stroke="#8A8A8A" stroke-width="2"/>
+    <rect x="4" y="4" width="46" height="46" rx="2" fill="none" stroke="#4A4A4A" stroke-width="1.5"/>
+</svg>)svg";
+
+constexpr char F3ButtonActiveSvg[] = R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 54 54">
+    <rect x="1" y="1" width="52" height="52" rx="4" fill="#1B3B24" fill-opacity="0.88" stroke="#55FF55" stroke-width="2"/>
+    <rect x="4" y="4" width="46" height="46" rx="2" fill="none" stroke="#2D7A3E" stroke-width="1.5"/>
+</svg>)svg";
 
 enum class ColorRole {
     Label,
@@ -189,6 +203,13 @@ std::uint32_t withOpacity(std::uint32_t color, float opacity) {
     return (alpha << 24) | (color & 0x00FFFFFFu);
 }
 
+std::uint32_t multiplyAlpha(std::uint32_t color, float multiplier) {
+    const float factor = std::isfinite(multiplier) ? std::clamp(multiplier, 0.0f, 1.0f) : 0.0f;
+    const auto alpha = static_cast<std::uint32_t>(std::lround(
+        static_cast<float>((color >> 24) & 0xFFu) * factor));
+    return (alpha << 24) | (color & 0x00FFFFFFu);
+}
+
 std::uint32_t styledColor(const TextTheme& theme, std::uint32_t reference, ColorRole role) {
     if (theme.whiteText) return betterf3::data::ColorWhite;
     if (theme.classicColors) return reference;
@@ -295,6 +316,10 @@ void drawColumn(std::vector<pl::modmenu::DrawCommand>& commands,
 BetterF3Module::BetterF3Module()
     : Module("BetterF3", "A color-coded F3-style Bedrock HUD with live world, target, graphics, and system telemetry.") {}
 
+BetterF3Module::~BetterF3Module() {
+    pl::modmenu::unregisterButton(F3ButtonId);
+}
+
 void BetterF3Module::onInit() {
     resolveGameFunctions();
     bettertools::sdk::NearbyActors::initialize();
@@ -302,6 +327,70 @@ void BetterF3Module::onInit() {
         [this](const bettertools::events::LocalPlayerTickEvent& event) {
             updateWorldTelemetry(event.player, std::chrono::steady_clock::now());
         });
+}
+
+void BetterF3Module::onEnable() {
+    setOverlayOpen(true);
+    m_resetAnimator.store(true, std::memory_order_relaxed);
+}
+
+bool BetterF3Module::onKeyEvent(int keyCode, bool isDown) {
+    if (!isDown || keyCode != AndroidKeyCodeF3 || !enabled) return false;
+    toggleOverlay();
+    return true;
+}
+
+void BetterF3Module::toggleOverlay() noexcept {
+    const bool open = m_overlayOpen.load(std::memory_order_relaxed);
+    m_overlayOpen.store(!open, std::memory_order_relaxed);
+}
+
+void BetterF3Module::setOverlayOpen(bool open) noexcept {
+    m_overlayOpen.store(open, std::memory_order_relaxed);
+}
+
+void BetterF3Module::onF3ButtonClick() {
+    if (!enabled) {
+        setMasterEnabled(true);
+        if (!keybindActive) setKeybindActive(true);
+        updateEnabledState();
+        if (!enabled) return;
+        setOverlayOpen(true);
+        bettertools::config::ConfigManager::get().save();
+        return;
+    }
+    toggleOverlay();
+}
+
+void BetterF3Module::registerOverlayButton() {
+    pl::modmenu::unregisterButton(F3ButtonId);
+    if (moduleId.empty() || !settings().showF3Bottom) return;
+
+    const std::string inactiveSvg = overlaystyle::opacitySvg(F3ButtonSvg, 0.90f);
+    const std::string activeSvg = overlaystyle::opacitySvg(F3ButtonActiveSvg, 0.92f);
+    pl::modmenu::ButtonBuilder builder(F3ButtonId, "F3");
+    builder.moduleId(moduleId)
+        .label("F3")
+        .behavior(pl::modmenu::ButtonBehavior::Click)
+        .defaultVisible(true)
+        .stylePreset(pl::modmenu::ButtonStylePreset::Accent)
+        .styleColors(0x00000001u, 0x00000001u, 0x00000001u)
+        .svgIcon(inactiveSvg, false)
+        .activeSvgIcon(activeSvg)
+        .textColor(0xFFFFFFFFu)
+        .activeTextColor(0xFF55FF55u)
+        .sizeScale(0.95f, 0.95f)
+        .onEvent([this](std::string_view, pl::modmenu::ButtonEvent event, float) {
+            if (event == pl::modmenu::ButtonEvent::Click) onF3ButtonClick();
+        });
+    (void)builder.registerButton();
+}
+
+void BetterF3Module::clearOverlay() {
+    if (!m_overlaySubmitted.exchange(false, std::memory_order_relaxed)) return;
+    pl::modmenu::submitDrawCommands(moduleId, std::span<const pl::modmenu::DrawCommand>{});
+    pl::modmenu::submitHudEditorElements(moduleId,
+        std::span<const pl::modmenu::HudEditorElement>{});
 }
 
 BetterF3Module::Settings BetterF3Module::settings() const {
@@ -621,6 +710,23 @@ void BetterF3Module::submitEditor(float leftWidth, float leftHeight,
 void BetterF3Module::onFrame() {
     const Settings config = settings();
     const auto now = std::chrono::steady_clock::now();
+    const bool resetAnimation = m_resetAnimator.exchange(false, std::memory_order_relaxed);
+    if (resetAnimation) {
+        m_overlayAnimator.reset();
+        m_lastFrameTime = now;
+    }
+    float frameSeconds = 0.0166f;
+    if (!resetAnimation && m_lastFrameTime.time_since_epoch().count() != 0 && now >= m_lastFrameTime) {
+        frameSeconds = std::chrono::duration<float>(now - m_lastFrameTime).count();
+    }
+    m_lastFrameTime = now;
+    const float animationProgress = m_overlayAnimator.update(
+        m_overlayOpen.load(std::memory_order_relaxed), frameSeconds);
+    if (!m_overlayAnimator.visible()) {
+        clearOverlay();
+        return;
+    }
+
     updateFps(now);
     updateSystemTelemetry(now);
     updateRendererTelemetry(now);
@@ -945,23 +1051,38 @@ void BetterF3Module::onFrame() {
     const std::uint32_t backgroundColor = withOpacity(backgroundRgb, config.backgroundOpacity);
     std::vector<pl::modmenu::DrawCommand> commands;
     commands.reserve((leftLines.size() + rightLines.size()) * 8);
+    const float slideDistance = std::min(surfaceWidth * 0.35f, 360.0f) *
+                                (1.0f - animationProgress);
+    const auto animateCommands = [&](std::size_t first, float offsetX) {
+        for (std::size_t i = first; i < commands.size(); ++i) {
+            commands[i].x += offsetX;
+            commands[i].color = multiplyAlpha(commands[i].color, animationProgress);
+        }
+    };
     if (!leftLines.empty()) {
+        const std::size_t first = commands.size();
         drawColumn(commands, leftLines, config.x, config.y, leftWidth, false,
                    fontSize, lineHeight, paddingX, drawBackground, backgroundColor,
                    config.shadowText, config.whiteText);
+        animateCommands(first, -slideDistance);
     }
     if (!rightLines.empty()) {
+        const std::size_t first = commands.size();
         drawColumn(commands, rightLines, rightX, rightY, rightWidth, true,
                    fontSize, lineHeight, paddingX, drawBackground, backgroundColor,
                    config.shadowText, config.whiteText);
+        animateCommands(first, slideDistance);
     }
 
     pl::modmenu::submitDrawCommands(moduleId, commands);
     submitEditor(leftWidth, leftHeight, rightX, rightY, rightWidth, rightHeight,
                  !rightLines.empty(), config);
+    m_overlaySubmitted.store(true, std::memory_order_relaxed);
 }
 
 void BetterF3Module::onDisable() {
+    m_overlayOpen.store(false, std::memory_order_relaxed);
+    m_resetAnimator.store(true, std::memory_order_relaxed);
     {
         std::lock_guard worldUpdateLock(m_worldUpdateMutex);
         {
@@ -981,6 +1102,7 @@ void BetterF3Module::onDisable() {
     }
     pl::modmenu::submitDrawCommands(moduleId, std::span<const pl::modmenu::DrawCommand>{});
     pl::modmenu::submitHudEditorElements(moduleId, std::span<const pl::modmenu::HudEditorElement>{});
+    m_overlaySubmitted.store(false, std::memory_order_relaxed);
 }
 
 void BetterF3Module::onMenuRegistered() {
@@ -1029,6 +1151,7 @@ void BetterF3Module::onMenuRegistered() {
     toggle("m_showTarget", "Crosshair Target Details", "target", "true");
 
     toggle("m_background", "Line Backgrounds", "appearance", "true");
+    toggle("m_showF3Bottom", "Show F3 bottom", "appearance", "true");
     auto opacity = node("m_backgroundOpacity", "Background Opacity", "appearance", ConfigControlTypeV2::SliderFloat);
     opacity.minValue = "0.05";
     opacity.maxValue = "1";
@@ -1084,11 +1207,15 @@ void BetterF3Module::onMenuRegistered() {
     schema.node(node("keybind", "Toggle Keybind", "information", ConfigControlTypeV2::Keybind));
 
     setConfigSchemaJson(moduleId, schema.toJson());
+    m_menuRegistered.store(true, std::memory_order_relaxed);
+    registerOverlayButton();
 }
 
 void BetterF3Module::loadConfig(const nlohmann::json& j) {
     Module::loadConfig(j);
-    std::lock_guard lock(m_mutex);
+    bool refreshF3Button = false;
+    std::unique_lock lock(m_mutex);
+    const bool oldShowF3Bottom = m_settings.showF3Bottom;
     const auto readFloat = [&](const char* key, float& target, float minimum, float maximum) {
         const auto it = j.find(key);
         if (it == j.end() || !it->is_number()) return;
@@ -1130,6 +1257,7 @@ void BetterF3Module::loadConfig(const nlohmann::json& j) {
     readBool("m_showNearbyEntities", m_settings.showNearbyEntities);
     readBool("m_showSystem", m_settings.showSystem);
     readBool("m_showTarget", m_settings.showTarget);
+    readBool("m_showF3Bottom", m_settings.showF3Bottom);
     readBool("m_background", m_settings.background);
     readBool("m_shadowText", m_settings.shadowText);
     readBool("m_whiteText", m_settings.whiteText);
@@ -1156,6 +1284,11 @@ void BetterF3Module::loadConfig(const nlohmann::json& j) {
         if (hadLegacyDefault("m_backgroundOpacity", 0.62f)) {
             m_settings.backgroundOpacity = betterf3::data::DefaultBackgroundOpacity;
         }
+    }
+    refreshF3Button = oldShowF3Bottom != m_settings.showF3Bottom;
+    lock.unlock();
+    if (refreshF3Button && m_menuRegistered.load(std::memory_order_relaxed)) {
+        registerOverlayButton();
     }
 }
 
@@ -1189,6 +1322,7 @@ void BetterF3Module::saveConfig(nlohmann::json& j) {
     j["m_showNearbyEntities"] = m_settings.showNearbyEntities;
     j["m_showSystem"] = m_settings.showSystem;
     j["m_showTarget"] = m_settings.showTarget;
+    j["m_showF3Bottom"] = m_settings.showF3Bottom;
     j["m_background"] = m_settings.background;
     j["m_shadowText"] = m_settings.shadowText;
     j["m_whiteText"] = m_settings.whiteText;
