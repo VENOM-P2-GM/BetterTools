@@ -26,6 +26,10 @@ int main() {
     assert(chunkCoordinate(-1) == -1);
     assert(chunkCoordinate(-16) == -1);
     assert(chunkCoordinate(-17) == -2);
+    const auto chunk = chunkCoordinates(BlockPosition{-1, -65, 16});
+    assert(chunk);
+    assert(chunk->chunkX == -1 && chunk->chunkY == -5 && chunk->chunkZ == 1);
+    assert(chunk->relativeX == 15 && chunk->relativeY == 15 && chunk->relativeZ == 0);
 
     assert(std::string_view(facing(0.0f)) == "South");
     assert(std::string_view(facing(90.0f)) == "West");
@@ -38,6 +42,21 @@ int main() {
     assert(formatCoordinate(-2.5f) == "-2.500");
     assert(formatCoordinates(1.25f, 64.0f, -2.5f) == "1.250, 64.000, -2.500");
     assert(formatRotation(90.0f, -15.26f) == "Yaw: 90.0  Pitch: -15.3");
+    assert(std::string_view(blockFace(1)) == "Up");
+    assert(std::string_view(blockFace(5)) == "East");
+    assert(std::string_view(blockFace(9)) == "Unknown");
+    assert(brightnessToLightLevel(0.0f, 0) == 0);
+    assert(brightnessToLightLevel(1.0f, 0) == 15);
+    assert(brightnessToLightLevel(0.1f, 1) == 0);
+    assert(brightnessToLightLevel(1.0f, 1) == 15);
+    assert(formatWorldClock(0) == "Day 1  06:00");
+    assert(formatWorldClock(6000) == "Day 1  12:00");
+    assert(formatWorldClock(12000) == "Day 1  18:00");
+    assert(formatWorldClock(18000) == "Day 1  00:00");
+    assert(formatWorldClock(24000) == "Day 2  06:00");
+    assert(std::string_view(weatherName(0.4f, 0.0f)) == "Rain");
+    assert(std::string_view(weatherName(0.0f, 0.5f)) == "Thunder");
+    assert(std::string_view(weatherName(0.0f, 0.0f)) == "Clear");
     assert(fpsColor(60) == ColorFpsHigh);
     assert(fpsColor(30) == ColorFpsMedium);
     assert(fpsColor(29) == ColorFpsLow);
@@ -45,6 +64,28 @@ int main() {
     assert(approximateTextWidth("WWW", 10.0f) > approximateTextWidth("iii", 10.0f));
     assert(std::abs(approximateTextWidth("é", 10.0f) - 7.2f) < 0.001f);
     assert(shadowColor(0xFF55FFFFu) == 0xFF153F3Fu);
+
+    HighestBlockScanner scanner;
+    int player = 1;
+    int source = 2;
+    const HighestBlockScanner::Column column{&player, &source, 0, -3, 7, -64, 320};
+    const auto firstScan = HighestBlockScanner::Clock::time_point{} + std::chrono::seconds(1);
+    HighestBlockScanner::Result highest{};
+    int solidQueries = 0;
+    for (int batch = 0; batch < 8; ++batch) {
+        highest = scanner.update(column, firstScan + std::chrono::milliseconds(batch * 250),
+            [&](int x, int y, int z) {
+                ++solidQueries;
+                assert(x == -3 && z == 7);
+                return y == 73;
+            });
+    }
+    assert(highest.hasHighest && highest.y == 73);
+    const int queriesAtCompletion = solidQueries;
+    highest = scanner.update(column, firstScan + std::chrono::seconds(3),
+        [&](int, int, int) { ++solidQueries; return false; });
+    assert(highest.hasHighest && highest.y == 73);
+    assert(solidQueries == queriesAtCompletion);
 
     std::vector<DebugLine> lines;
     DebugLine coordinates;

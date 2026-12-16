@@ -9,11 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Added the BetterF3 HUD module with configurable performance, coordinate, direction, dimension, speed, and target rows plus HUD-editor placement.
+- Added Bedrock-native BetterF3 telemetry for game tick/TPS, chunk-relative coordinates, world time, weather, brightness, highest solid block, nearby entities, target block details, OS memory/process RSS, CPU, display, and GPU/graphics API details.
+- Added independent BetterF3 information-group settings, world-formatting/scanner/system-memory tests, and SDK tests for invalid-address reads and coordinator traversal.
 
 ### Changed
 
-- Restyled BetterF3 as a compact, color-coded overlay with translucent per-line backgrounds, section spacing, shadows, and independently placeable left/right columns.
+- Restyled BetterF3 as a compact, color-coded overlay with translucent per-line backgrounds, section spacing, shadows, and independently placeable left/right columns. Java/JVM-only counters are represented by Bedrock-native equivalents where available; unavailable client internals are not fabricated.
+- Hardened `Block::fullName()` and `RenderChunkCoordinator` access with kernel-mediated safe reads, bounded string copying, and cycle-limited coordinator traversal; unreadable memory fails closed instead of being dereferenced.
 
 ## [1.5.11] - 2026-12-15
 

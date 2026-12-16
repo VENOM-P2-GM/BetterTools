@@ -45,7 +45,7 @@ BetterTools ships 12 modules, all configurable at runtime with persistent settin
 
 **Wings** renders a wing model on the player's back with several designs (Angel, Demon, Dragon, Fairy, and more), color controls, and flap speed.
 
-**BetterF3** adds a movable, configurable debug overlay with FPS, precise and block coordinates, chunk coordinates, facing, yaw/pitch, dimension, movement speed, and crosshair-target information. It uses a compact, color-coded layout with translucent per-line backgrounds and separate left/right columns. Toggle individual rows, tune its appearance, and place both columns in the HUD editor.
+**BetterF3** adds a movable, configurable F3-style overlay in compact, color-coded left/right columns. It reports the Bedrock version, FPS/frame time, game tick/TPS, precise and block coordinates, chunk-relative and chunk coordinates, facing, yaw/pitch, dimension, movement speed, world time/day, weather, combined light level, highest solid block, nearby player/mob counts, and crosshair block/entity details. Its system column shows OS, system memory, process RSS, CPU, display resolution, GPU vendor/renderer, and graphics API/driver strings. Toggle each group, tune the colors and line backgrounds, and position both columns in the HUD editor. Java/JVM heap, Fabric renderer settings, packet counters, chunk-cache internals, and sound/particle counters are not exposed by the Bedrock client APIs used here, so the overlay reports Bedrock-native equivalents where available instead of inventing those values.
 
 **ArmorHUD** and **Inventory HUD** show equipment and inventory on screen with sizing, spacing, and color options; the Inventory HUD includes a shulker box preview.
 

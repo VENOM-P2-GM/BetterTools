@@ -2,6 +2,7 @@
 
 #include "../Module.hpp"
 #include "betterf3_data.hpp"
+#include "betterf3_telemetry.hpp"
 
 #include <bettertools/sdk/Types.hpp>
 #include <chrono>
@@ -31,7 +32,9 @@ private:
         float gridSize = 16.0f;
         float gridGap = 4.0f;
         float snapDistance = 12.0f;
+        bool showVersion = true;
         bool showFps = true;
+        bool showGameTick = true;
         bool showCoordinates = true;
         bool showBlockCoordinates = true;
         bool showChunkCoordinates = true;
@@ -39,6 +42,12 @@ private:
         bool showRotation = true;
         bool showDimension = true;
         bool showSpeed = true;
+        bool showWorldTime = true;
+        bool showWeather = true;
+        bool showLighting = true;
+        bool showHighestBlock = true;
+        bool showNearbyEntities = true;
+        bool showSystem = true;
         bool showTarget = true;
         bool background = true;
         bool shadowText = true;
@@ -54,10 +63,49 @@ private:
         std::string labelColor = "#AEBECD";
     };
 
+    struct WorldTelemetry {
+        bool hasPlayer = false;
+        bettertools::sdk::Vec3 position{};
+        bool hasRotation = false;
+        bettertools::sdk::Vec2 rotation{};
+        float speed = 0.0f;
+        int dimensionId = -1;
+        bool hasBlock = false;
+        betterf3::data::BlockPosition block{};
+        bool hasChunk = false;
+        betterf3::data::ChunkCoordinates chunk{};
+        bool hasBrightness = false;
+        int lightLevel = 0;
+        bool hasWorldTime = false;
+        std::int32_t worldTicks = 0;
+        bool hasWeather = false;
+        float rainLevel = 0.0f;
+        float lightningLevel = 0.0f;
+        bool hasHighestBlockQuery = false;
+        bool hasHighestBlock = false;
+        bool highestBlockScanning = false;
+        int highestBlockY = 0;
+        bool hasEntities = false;
+        int entityTotal = 0;
+        int entityPlayers = 0;
+        int entityMobs = 0;
+        int targetType = -1;
+        bettertools::sdk::BlockPos targetBlock{};
+        int targetBlockFace = -1;
+        std::string targetBlockId;
+        int targetLightEmission = -1;
+        std::string targetEntityType;
+        bool hasTargetDistance = false;
+        float targetDistance = 0.0f;
+    };
+
     Settings settings() const;
     void updateFps(std::chrono::steady_clock::time_point now);
     void updateSpeed(const void* level, const bettertools::sdk::Vec3& position,
                      std::chrono::steady_clock::time_point now);
+    void updateWorldTelemetry(void* player, std::chrono::steady_clock::time_point now);
+    void updateSystemTelemetry(std::chrono::steady_clock::time_point now);
+    void updateRendererTelemetry(std::chrono::steady_clock::time_point now);
     void submitEditor(float leftWidth, float leftHeight,
                       float rightX, float rightY, float rightWidth, float rightHeight,
                       bool showRight, const Settings& config) const;
@@ -73,4 +121,20 @@ private:
     bettertools::sdk::Vec3 m_lastPosition{};
     bool m_hasSpeedSample = false;
     float m_speed = 0.0f;
+
+    mutable std::mutex m_telemetryMutex;
+    std::mutex m_worldUpdateMutex;
+    std::chrono::steady_clock::time_point m_previousPlayerTick{};
+    float m_playerTickMs = 0.0f;
+    WorldTelemetry m_worldTelemetry;
+    betterf3::telemetry::SystemSnapshot m_systemTelemetry;
+    betterf3::telemetry::RendererSnapshot m_rendererTelemetry;
+    std::chrono::steady_clock::time_point m_lastSystemSample{};
+    std::chrono::steady_clock::time_point m_lastRendererSample{};
+
+    betterf3::data::HighestBlockScanner m_highestBlockScanner;
+    std::chrono::steady_clock::time_point m_lastEntityScan{};
+    int m_entityTotal = 0;
+    int m_entityPlayers = 0;
+    int m_entityMobs = 0;
 };

@@ -1,9 +1,13 @@
 #pragma once
 
 #include <bettertools/sdk/Memory.hpp>
+#include <bettertools/sdk/SafeRead.hpp>
 #include <bettertools/sdk/Types.hpp>
 #include <bettertools/sdk/offsets/Render.hpp>
 #include <bettertools/sdk/world/BlockSource.hpp>
+#include <array>
+#include <cstddef>
+#include <cstring>
 #include <span>
 #include <vector>
 
@@ -57,7 +61,21 @@ public:
 
 class RenderChunkCoordinator {
 public:
-    int dimensionId() const { return field<int>(this, offsets::RenderChunkCoordinator::mDimensionId); }
+    bool tryDimensionId(int& result) const noexcept {
+        constexpr std::size_t readablePrefix = offsets::RenderChunkCoordinator::mDimensionId + sizeof(int);
+        std::array<std::byte, readablePrefix> bytes{};
+        if (!safeReadMemory(this, bytes.data(), bytes.size())) return false;
+        int value = -1;
+        std::memcpy(&value, bytes.data() + offsets::RenderChunkCoordinator::mDimensionId, sizeof(value));
+        result = value;
+        return true;
+    }
+
+    int dimensionId() const noexcept {
+        int result = -1;
+        tryDimensionId(result);
+        return result;
+    }
 };
 
 }

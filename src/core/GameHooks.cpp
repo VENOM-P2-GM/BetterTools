@@ -64,8 +64,9 @@ std::atomic<void*> currentClientInstance = nullptr;
 std::array<bettertools::hooks::Handle, 26> handles{};
 std::size_t handleCount = 0;
 std::mutex installMutex;
+std::mutex gameVersionMutex;
 bool installed = false;
-std::string gameVersion;
+std::string gameVersionString;
 thread_local std::uint32_t gameModeActionDepth = 0;
 
 template <class Function>
@@ -125,7 +126,10 @@ AttackKind attackKindFor(void* gameMode) {
 
 std::string versionDetour(void* self) {
     std::string version = versionOriginal ? versionOriginal(self) : std::string{};
-    if (gameVersion.empty()) gameVersion = version;
+    if (!version.empty()) {
+        std::lock_guard lock(gameVersionMutex);
+        if (gameVersionString.empty()) gameVersionString = version;
+    }
     return std::string("\xC2\xA7" "b") + std::string(bettertools::Name) + " v" + std::string(bettertools::Version) + " " + "\xC2\xA7" "fby " + "\xC2\xA7" "e" + std::string(bettertools::Author) + " " + "\xC2\xA7" "f- " + "\xC2\xA7" "r" + version;
 }
 
@@ -347,6 +351,11 @@ void uninstall() {
 
 void* clientInstance() {
     return currentClientInstance.load(std::memory_order_acquire);
+}
+
+std::string gameVersion() {
+    std::lock_guard lock(gameVersionMutex);
+    return gameVersionString;
 }
 
 }

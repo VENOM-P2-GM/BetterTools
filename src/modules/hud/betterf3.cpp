@@ -1,12 +1,21 @@
 #include "betterf3.hpp"
 #include "betterf3_data.hpp"
+#include "betterf3_telemetry.hpp"
 
 #include "core/GameHooks.hpp"
+#include <bettertools/Version.hpp>
+#include <bettertools/events/EventBus.hpp>
+#include <bettertools/events/LocalPlayerTickEvent.hpp>
 #include <bettertools/memory/Signatures.hpp>
 #include <bettertools/sdk/client/ClientInstance.hpp>
+#include <bettertools/sdk/render/Block.hpp>
+#include <bettertools/sdk/world/Actor.hpp>
 #include <bettertools/sdk/world/BlockSource.hpp>
+#include <bettertools/sdk/world/Dimension.hpp>
 #include <bettertools/sdk/world/HitResult.hpp>
 #include <bettertools/sdk/world/Level.hpp>
+#include "sdk/world/NearbyActors.hpp"
+#include <bettertools/sdk/world/Weather.hpp>
 #include <pl/ModMenu.hpp>
 #include <pl/ModMenuConfig.hpp>
 
@@ -15,12 +24,18 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <limits>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#if defined(__ANDROID__)
+#include <EGL/egl.h>
+#include <GLES3/gl3.h>
+#endif
 
 namespace {
 
@@ -49,13 +64,109 @@ struct TextTheme {
 };
 
 using DebugLine = betterf3::data::DebugLine;
-using GetLocalPlayerFn = bettertools::sdk::Player* (*)(bettertools::sdk::ClientInstance*);
-using GetDimensionIdFn = int (*)(bettertools::sdk::BlockSource*);
+using SdkClient = bettertools::sdk::ClientInstance;
+using SdkPlayer = bettertools::sdk::Player;
+using SdkBlockSource = bettertools::sdk::BlockSource;
+using SdkBlock = bettertools::sdk::Block;
+using SdkBlockPos = bettertools::sdk::BlockPos;
+using GetLocalPlayerFn = SdkPlayer* (*)(SdkClient*);
+using GetDimensionIdFn = int (*)(SdkBlockSource*);
+using GetBlockFn = const SdkBlock* (*)(SdkBlockSource*, const SdkBlockPos&);
+using GetBrightnessFn = float (*)(SdkBlockSource*, const SdkBlockPos&);
+using IsSolidBlockFn = bool (*)(SdkBlockSource*, const SdkBlockPos&);
+using GetWorldTimeFn = std::int32_t (*)(void*);
+using HitResultGetEntityFn = void* (*)(const void*);
 GetLocalPlayerFn getLocalPlayer = nullptr;
 GetDimensionIdFn getDimensionId = nullptr;
+GetBlockFn getBlock = nullptr;
+GetBrightnessFn getBrightness = nullptr;
+IsSolidBlockFn isSolidBlock = nullptr;
+GetWorldTimeFn getWorldTime = nullptr;
+HitResultGetEntityFn getHitEntity = nullptr;
 
 bool usablePointer(const void* pointer) {
-    return reinterpret_cast<std::uintptr_t>(pointer) >= 0x1000;
+    constexpr std::uintptr_t AddressMask = 0x00FFFFFFFFFFFFFFULL;
+    constexpr std::uintptr_t MinimumAddress = 0x10000ULL;
+    constexpr std::uintptr_t MaximumAddress = 0x0001000000000000ULL;
+    const auto address = reinterpret_cast<std::uintptr_t>(pointer) & AddressMask;
+    return address >= MinimumAddress && address < MaximumAddress;
+}
+
+void resolveGameFunctions() {
+    using bettertools::memory::SignatureId;
+    if (!getLocalPlayer) getLocalPlayer = reinterpret_cast<GetLocalPlayerFn>(
+        bettertools::memory::resolve(SignatureId::ClientInstanceGetLocalPlayer));
+    if (!getDimensionId) getDimensionId = reinterpret_cast<GetDimensionIdFn>(
+        bettertools::memory::resolve(SignatureId::BlockSourceGetDimensionId));
+    if (!getBlock) getBlock = reinterpret_cast<GetBlockFn>(
+        bettertools::memory::resolve(SignatureId::BlockSourceGetBlock));
+    if (!getBrightness) getBrightness = reinterpret_cast<GetBrightnessFn>(
+        bettertools::memory::resolve(SignatureId::BlockSourceGetBrightness));
+    if (!isSolidBlock) isSolidBlock = reinterpret_cast<IsSolidBlockFn>(
+        bettertools::memory::resolve(SignatureId::BlockSourceIsSolidBlockingBlock));
+    if (!getWorldTime) getWorldTime = reinterpret_cast<GetWorldTimeFn>(
+        bettertools::memory::resolve(SignatureId::Time));
+    if (!getHitEntity) getHitEntity = reinterpret_cast<HitResultGetEntityFn>(
+        bettertools::memory::resolve(SignatureId::HitResultGetEntity));
+}
+
+bool finiteVector(const bettertools::sdk::Vec3& value) {
+    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+}
+
+bool playerFeetPosition(SdkPlayer* player, bettertools::sdk::Vec3& position) {
+    if (!usablePointer(player) || !usablePointer(player->stateVectorComponent())) return false;
+    const auto bounds = player->bounds();
+    if (finiteVector(bounds.min) && finiteVector(bounds.max) &&
+        bounds.max.x > bounds.min.x && bounds.max.y > bounds.min.y && bounds.max.z > bounds.min.z) {
+        position = {(bounds.min.x + bounds.max.x) * 0.5f, bounds.min.y,
+                    (bounds.min.z + bounds.max.z) * 0.5f};
+        return true;
+    }
+    position = player->position();
+    return finiteVector(position);
+}
+
+std::string compactText(std::string value, std::size_t maxCharacters) {
+    if (value.size() > maxCharacters) {
+        value.resize(maxCharacters > 3 ? maxCharacters - 3 : maxCharacters);
+        if (maxCharacters > 3) value += "...";
+    }
+    return value;
+}
+
+std::string formatMemoryUsage(const betterf3::telemetry::MemorySnapshot& memory) {
+    if (memory.totalKb == 0) return "Unavailable";
+    const auto usedKb = memory.usedKb();
+    const auto percent = static_cast<int>(std::lround(
+        100.0 * static_cast<double>(usedKb) / static_cast<double>(memory.totalKb)));
+    char text[80];
+    std::snprintf(text, sizeof(text), "%d%%  %llu/%llu MB", percent,
+                  static_cast<unsigned long long>(usedKb / 1024),
+                  static_cast<unsigned long long>(memory.totalKb / 1024));
+    return text;
+}
+
+std::string formatProcessMemory(std::uint64_t rssKb) {
+    if (rssKb == 0) return "Unavailable";
+    char text[64];
+    std::snprintf(text, sizeof(text), "%llu MB RSS",
+                  static_cast<unsigned long long>(rssKb / 1024));
+    return text;
+}
+
+std::string localClock() {
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+#if defined(_WIN32)
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    char text[32];
+    std::snprintf(text, sizeof(text), "%02d:%02d:%02d",
+                  local.tm_hour, local.tm_min, local.tm_sec);
+    return text;
 }
 
 std::uint32_t parseColor(std::string_view text, std::uint32_t fallback) {
@@ -86,10 +197,10 @@ std::uint32_t styledColor(const TextTheme& theme, std::uint32_t reference, Color
 std::string dimensionLabel(int dimensionId) {
     switch (dimensionId) {
         case -1: return "Unknown";
-        case 0: return "Overworld";
-        case 1: return "Nether";
-        case 2: return "The End";
-        default: return "Dimension " + std::to_string(dimensionId);
+        case 0: return "minecraft:overworld";
+        case 1: return "minecraft:the_nether";
+        case 2: return "minecraft:the_end";
+        default: return "minecraft:custom_" + std::to_string(dimensionId);
     }
 }
 
@@ -176,13 +287,15 @@ void drawColumn(std::vector<pl::modmenu::DrawCommand>& commands,
 } // namespace
 
 BetterF3Module::BetterF3Module()
-    : Module("BetterF3", "A BetterF3-inspired debug overlay with color-coded live performance, coordinates, and world details.") {}
+    : Module("BetterF3", "A color-coded F3-style Bedrock HUD with live world, target, graphics, and system telemetry.") {}
 
 void BetterF3Module::onInit() {
-    getLocalPlayer = reinterpret_cast<GetLocalPlayerFn>(
-        bettertools::memory::resolve(bettertools::memory::SignatureId::ClientInstanceGetLocalPlayer));
-    getDimensionId = reinterpret_cast<GetDimensionIdFn>(
-        bettertools::memory::resolve(bettertools::memory::SignatureId::BlockSourceGetDimensionId));
+    resolveGameFunctions();
+    bettertools::sdk::NearbyActors::initialize();
+    bettertools::events::bus().subscribe<bettertools::events::LocalPlayerTickEvent>(
+        [this](const bettertools::events::LocalPlayerTickEvent& event) {
+            updateWorldTelemetry(event.player, std::chrono::steady_clock::now());
+        });
 }
 
 BetterF3Module::Settings BetterF3Module::settings() const {
@@ -235,6 +348,235 @@ void BetterF3Module::updateSpeed(const void* level, const bettertools::sdk::Vec3
     m_lastSpeedSample = now;
 }
 
+void BetterF3Module::updateWorldTelemetry(void* rawPlayer, std::chrono::steady_clock::time_point now) {
+    std::lock_guard worldUpdateLock(m_worldUpdateMutex);
+    WorldTelemetry sample{};
+    if (!enabled || !usablePointer(rawPlayer)) {
+        m_lastLevel = nullptr;
+        m_hasSpeedSample = false;
+        m_speed = 0.0f;
+        m_highestBlockScanner.reset();
+        m_lastEntityScan = {};
+        m_entityTotal = 0;
+        m_entityPlayers = 0;
+        m_entityMobs = 0;
+        std::lock_guard lock(m_telemetryMutex);
+        m_previousPlayerTick = {};
+        m_playerTickMs = 0.0f;
+        m_worldTelemetry = std::move(sample);
+        return;
+    }
+
+    auto* player = static_cast<SdkPlayer*>(rawPlayer);
+    if (!playerFeetPosition(player, sample.position)) {
+        m_lastLevel = nullptr;
+        m_hasSpeedSample = false;
+        m_speed = 0.0f;
+        m_highestBlockScanner.reset();
+        m_lastEntityScan = {};
+        m_entityTotal = 0;
+        m_entityPlayers = 0;
+        m_entityMobs = 0;
+        std::lock_guard lock(m_telemetryMutex);
+        m_previousPlayerTick = now;
+        m_playerTickMs = 0.0f;
+        m_worldTelemetry = std::move(sample);
+        return;
+    }
+
+    {
+        std::lock_guard lock(m_telemetryMutex);
+        if (m_previousPlayerTick.time_since_epoch().count() != 0 && now >= m_previousPlayerTick) {
+            const float elapsed = std::chrono::duration<float, std::milli>(now - m_previousPlayerTick).count();
+            m_playerTickMs = std::isfinite(elapsed) && elapsed >= 1.0f && elapsed < 1000.0f
+                ? elapsed : 0.0f;
+        } else {
+            m_playerTickMs = 0.0f;
+        }
+        m_previousPlayerTick = now;
+    }
+
+    sample.hasPlayer = true;
+    auto* level = player->level();
+    updateSpeed(usablePointer(level) ? level : nullptr, sample.position, now);
+    sample.speed = m_speed;
+
+    if (usablePointer(player->rotationComponent())) {
+        sample.rotation = player->rotation();
+        sample.hasRotation = std::isfinite(sample.rotation.x) && std::isfinite(sample.rotation.y);
+    }
+
+    auto* dimension = player->dimension();
+    auto* blockSource = usablePointer(dimension) ? dimension->blockSource() : nullptr;
+    auto* client = static_cast<SdkClient*>(bettertools::core::gamehooks::clientInstance());
+    if (!usablePointer(blockSource) && usablePointer(client)) blockSource = client->region();
+    const bool hasBlockSource = usablePointer(blockSource);
+
+    if (const auto block = betterf3::data::blockPosition(
+            sample.position.x, sample.position.y, sample.position.z)) {
+        sample.hasBlock = true;
+        sample.block = *block;
+        if (const auto chunk = betterf3::data::chunkCoordinates(*block)) {
+            sample.hasChunk = true;
+            sample.chunk = *chunk;
+        }
+    }
+
+    if (hasBlockSource && getDimensionId) {
+        const int id = getDimensionId(blockSource);
+        if (id >= -1 && id <= 16) sample.dimensionId = id;
+    }
+
+    const Settings config = settings();
+    if (config.showLighting && hasBlockSource && sample.hasBlock && getBrightness) {
+        const float brightness = getBrightness(blockSource,
+            SdkBlockPos{sample.block.x, sample.block.y, sample.block.z});
+        if (std::isfinite(brightness) && brightness >= 0.0f && brightness <= 1.25f) {
+            sample.hasBrightness = true;
+            sample.lightLevel = betterf3::data::brightnessToLightLevel(brightness, sample.dimensionId);
+        }
+    }
+
+    if (config.showWorldTime && usablePointer(level) && getWorldTime) {
+        sample.worldTicks = getWorldTime(level);
+        sample.hasWorldTime = sample.worldTicks >= 0;
+    }
+
+    if (config.showWeather && usablePointer(dimension)) {
+        auto* weather = dimension->weather();
+        if (usablePointer(weather)) {
+            sample.rainLevel = weather->rainLevel();
+            sample.lightningLevel = weather->lightningLevel();
+            sample.hasWeather = std::isfinite(sample.rainLevel) && std::isfinite(sample.lightningLevel) &&
+                                sample.rainLevel >= 0.0f && sample.rainLevel <= 1.0f &&
+                                sample.lightningLevel >= 0.0f && sample.lightningLevel <= 1.0f;
+        }
+    }
+
+    if (config.showHighestBlock && hasBlockSource && sample.hasBlock && isSolidBlock) {
+        const int minY = blockSource->minHeight();
+        const int maxY = blockSource->maxHeight() + 1;
+        if (maxY > minY && maxY - minY <= 4096) {
+            const betterf3::data::HighestBlockScanner::Column column{
+                player, blockSource, sample.dimensionId, sample.block.x, sample.block.z, minY, maxY};
+            const auto highest = m_highestBlockScanner.update(column, now,
+                [blockSource](int x, int y, int z) {
+                    return isSolidBlock(blockSource, SdkBlockPos{x, y, z});
+                });
+            sample.hasHighestBlockQuery = true;
+            sample.hasHighestBlock = highest.hasHighest;
+            sample.highestBlockScanning = highest.scanning;
+            sample.highestBlockY = highest.y;
+        } else {
+            m_highestBlockScanner.reset();
+        }
+    } else {
+        m_highestBlockScanner.reset();
+    }
+
+    if (config.showNearbyEntities) {
+        const bool firstScan = m_lastEntityScan.time_since_epoch().count() == 0;
+        if (firstScan || now < m_lastEntityScan || now - m_lastEntityScan >= std::chrono::milliseconds(500)) {
+            m_lastEntityScan = now;
+            m_entityTotal = 0;
+            m_entityPlayers = 0;
+            m_entityMobs = 0;
+            const bettertools::sdk::NearbyActors nearby{player, {64.0f, 64.0f, 64.0f}, 1};
+            for (const auto& entry : nearby.entries()) {
+                if (!usablePointer(entry.actor)) continue;
+                ++m_entityTotal;
+                const auto categories = entry.actor->categories();
+                if ((categories & bettertools::sdk::offsets::ActorCategories::IsPlayer) != 0) {
+                    ++m_entityPlayers;
+                } else if ((categories & bettertools::sdk::offsets::ActorCategories::IsMob) != 0) {
+                    ++m_entityMobs;
+                }
+            }
+        }
+        sample.hasEntities = true;
+        sample.entityTotal = m_entityTotal;
+        sample.entityPlayers = m_entityPlayers;
+        sample.entityMobs = m_entityMobs;
+    }
+
+    if (config.showTarget && usablePointer(level)) {
+        const auto* hit = level->storedHitResult();
+        if (usablePointer(hit)) {
+            const auto hitPosition = hit->position();
+            if (finiteVector(hitPosition)) {
+                const float dx = hitPosition.x - sample.position.x;
+                const float dy = hitPosition.y - sample.position.y;
+                const float dz = hitPosition.z - sample.position.z;
+                const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+                if (std::isfinite(distance)) {
+                    sample.hasTargetDistance = true;
+                    sample.targetDistance = distance;
+                }
+            }
+
+            if (hit->type() == 0) {
+                sample.targetType = 0;
+                sample.targetBlock = hit->blockPosition();
+                sample.targetBlockFace = hit->facing();
+                if (hasBlockSource && getBlock) {
+                    const auto* blockInfo = getBlock(blockSource, sample.targetBlock);
+                    if (usablePointer(blockInfo)) {
+                        const auto name = blockInfo->fullNameView();
+                        if (!name.empty()) sample.targetBlockId = compactText(std::string(name), 72);
+                        sample.targetLightEmission = blockInfo->lightEmission();
+                    }
+                }
+            } else if (hit->type() == 1) {
+                sample.targetType = 1;
+                sample.targetEntityType = "Entity";
+                void* target = getHitEntity ? getHitEntity(hit) : nullptr;
+                if (usablePointer(target)) {
+                    const auto categories = reinterpret_cast<bettertools::sdk::Actor*>(target)->categories();
+                    if ((categories & bettertools::sdk::offsets::ActorCategories::IsPlayer) != 0) {
+                        sample.targetEntityType = "Player";
+                    } else if ((categories & bettertools::sdk::offsets::ActorCategories::IsMob) != 0) {
+                        sample.targetEntityType = "Mob";
+                    }
+                }
+            }
+        }
+    }
+
+    std::lock_guard lock(m_telemetryMutex);
+    m_worldTelemetry = std::move(sample);
+}
+
+void BetterF3Module::updateSystemTelemetry(std::chrono::steady_clock::time_point now) {
+    if (m_lastSystemSample.time_since_epoch().count() != 0 &&
+        (now < m_lastSystemSample || now - m_lastSystemSample < std::chrono::seconds(1))) return;
+    m_lastSystemSample = now;
+    auto sample = betterf3::telemetry::collectSystemSnapshot();
+    std::lock_guard lock(m_telemetryMutex);
+    m_systemTelemetry = std::move(sample);
+}
+
+void BetterF3Module::updateRendererTelemetry(std::chrono::steady_clock::time_point now) {
+    if (m_lastRendererSample.time_since_epoch().count() != 0 &&
+        (now < m_lastRendererSample || now - m_lastRendererSample < std::chrono::milliseconds(500))) return;
+    m_lastRendererSample = now;
+#if defined(__ANDROID__)
+    if (eglGetCurrentContext() == EGL_NO_CONTEXT) return;
+    GLint viewport[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    const auto* vendor = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+    const auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+    const auto* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+    std::lock_guard lock(m_telemetryMutex);
+    if (vendor && vendor[0] != '\0') m_rendererTelemetry.vendor = vendor;
+    if (renderer && renderer[0] != '\0') m_rendererTelemetry.renderer = renderer;
+    if (version && version[0] != '\0') m_rendererTelemetry.version = version;
+    if (viewport[2] > 0 && viewport[3] > 0) {
+        m_rendererTelemetry.displayWidth = viewport[2];
+        m_rendererTelemetry.displayHeight = viewport[3];
+    }
+#endif
+}
+
 void BetterF3Module::submitEditor(float leftWidth, float leftHeight,
                                   float rightX, float rightY, float rightWidth, float rightHeight,
                                   bool showRight, const Settings& config) const {
@@ -263,7 +605,7 @@ void BetterF3Module::submitEditor(float leftWidth, float leftHeight,
                 config.x, config.y, leftWidth, leftHeight);
     std::size_t count = 1;
     if (showRight) {
-        fillElement(elements[1], HudTargetElementId, "BetterF3 Target",
+        fillElement(elements[1], HudTargetElementId, "BetterF3 Right Column",
                     HudRightPositionX, HudRightPositionY, rightX, rightY, rightWidth, rightHeight);
         count = 2;
     }
@@ -274,8 +616,25 @@ void BetterF3Module::onFrame() {
     const Settings config = settings();
     const auto now = std::chrono::steady_clock::now();
     updateFps(now);
+    updateSystemTelemetry(now);
+    updateRendererTelemetry(now);
 
-    auto surface = pl::modmenu::getHudSurfaceSize();
+    WorldTelemetry world;
+    betterf3::telemetry::SystemSnapshot system;
+    betterf3::telemetry::RendererSnapshot renderer;
+    float playerTickMs = 0.0f;
+    {
+        std::lock_guard lock(m_telemetryMutex);
+        world = m_worldTelemetry;
+        system = m_systemTelemetry;
+        renderer = m_rendererTelemetry;
+        if (m_previousPlayerTick.time_since_epoch().count() != 0 &&
+            now >= m_previousPlayerTick && now - m_previousPlayerTick < std::chrono::seconds(2)) {
+            playerTickMs = m_playerTickMs;
+        }
+    }
+
+    const auto surface = pl::modmenu::getHudSurfaceSize();
     const float surfaceWidth = surface.width > 16.0f && std::isfinite(surface.width)
         ? surface.width : FallbackSurfaceWidth;
     const float fontSize = std::clamp(config.textSize, 8.0f, 24.0f);
@@ -284,71 +643,7 @@ void BetterF3Module::onFrame() {
     const float marginX = std::max(6.0f, fontSize * 0.5f);
     const float sectionGap = std::max(8.0f, lineHeight * 0.55f);
 
-    auto* client = static_cast<bettertools::sdk::ClientInstance*>(
-        bettertools::core::gamehooks::clientInstance());
-    auto* player = usablePointer(client) && getLocalPlayer ? getLocalPlayer(client) : nullptr;
-    if (!usablePointer(player) || !usablePointer(player->stateVectorComponent())) {
-        m_lastLevel = nullptr;
-        m_hasSpeedSample = false;
-        m_speed = 0.0f;
-        pl::modmenu::submitDrawCommands(moduleId, std::span<const pl::modmenu::DrawCommand>{});
-
-        constexpr float placeholderLeftWidth = 176.0f;
-        const float placeholderLeftHeight = lineHeight;
-        const float placeholderRightWidth = betterf3::data::approximateTextWidth("Target: None", fontSize) +
-                                            paddingX * 2.0f;
-        float rightX = config.rightX >= 0.0f
-            ? config.rightX : surfaceWidth - marginX - placeholderRightWidth;
-        float rightY = config.rightY >= 0.0f ? config.rightY : config.y;
-        if (config.showTarget && config.rightX < 0.0f &&
-            rightX < config.x + placeholderLeftWidth + sectionGap) {
-            rightX = config.x;
-            rightY = std::max(rightY, config.y + placeholderLeftHeight + sectionGap);
-        }
-        submitEditor(placeholderLeftWidth, placeholderLeftHeight,
-                     rightX, rightY, placeholderRightWidth, lineHeight,
-                     config.showTarget, config);
-        return;
-    }
-
-    const bettertools::sdk::Vec3 position = player->position();
-    if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) {
-        m_lastLevel = nullptr;
-        m_hasSpeedSample = false;
-        m_speed = 0.0f;
-        pl::modmenu::submitDrawCommands(moduleId, std::span<const pl::modmenu::DrawCommand>{});
-        constexpr float placeholderLeftWidth = 176.0f;
-        const float placeholderRightWidth = betterf3::data::approximateTextWidth("Target: None", fontSize) +
-                                            paddingX * 2.0f;
-        float rightX = config.rightX >= 0.0f
-            ? config.rightX : surfaceWidth - marginX - placeholderRightWidth;
-        float rightY = config.rightY >= 0.0f ? config.rightY : config.y;
-        if (config.showTarget && config.rightX < 0.0f &&
-            rightX < config.x + placeholderLeftWidth + sectionGap) {
-            rightX = config.x;
-            rightY = std::max(rightY, config.y + lineHeight + sectionGap);
-        }
-        submitEditor(placeholderLeftWidth, lineHeight,
-                     rightX, rightY, placeholderRightWidth, lineHeight,
-                     config.showTarget, config);
-        return;
-    }
-
-    const bettertools::sdk::Vec2 rotation =
-        usablePointer(player->rotationComponent()) ? player->rotation() : bettertools::sdk::Vec2{
-            std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN()};
-    const bool hasRotation = std::isfinite(rotation.x) && std::isfinite(rotation.y);
-    const auto block = betterf3::data::blockPosition(position.x, position.y, position.z);
-    const void* level = player->level();
-    updateSpeed(usablePointer(level) ? level : nullptr, position, now);
-
-    int dimensionId = -1;
-    auto* dimension = player->dimension();
-    if (usablePointer(dimension)) {
-        auto* region = dimension->blockSource();
-        if (usablePointer(region) && getDimensionId) dimensionId = getDimensionId(region);
-    }
-
+    const std::string gameVersion = bettertools::core::gamehooks::gameVersion();
     const TextTheme theme{
         config.classicColors,
         config.whiteText,
@@ -364,96 +659,265 @@ void BetterF3Module::onFrame() {
     std::vector<DebugLine> rightLines;
     bool hasLeftGroup = false;
 
-    if (config.showFps) {
+    if (config.showVersion) {
         DebugLine line;
-        line.add(std::to_string(m_fps) + " fps",
-                 color(betterf3::data::fpsColor(m_fps), ColorRole::Emphasis));
+        line.add("Minecraft ", color(betterf3::data::ColorMinecraftName, ColorRole::Label));
+        line.add(gameVersion.empty() ? "Bedrock" : compactText(gameVersion, 44) + " (Bedrock)",
+                 color(betterf3::data::ColorMinecraftValue, ColorRole::Emphasis));
         leftLines.push_back(std::move(line));
         hasLeftGroup = true;
     }
 
-    const bool showBlock = config.showBlockCoordinates && block.has_value();
-    const bool showChunk = config.showChunkCoordinates && block.has_value();
-    const bool showCoordinateGroup = config.showCoordinates || showBlock || showChunk;
+    if (config.showFps) {
+        appendGroupSpacer(leftLines, hasLeftGroup, config.spaceModules);
+        DebugLine line;
+        line.add(std::to_string(m_fps) + " fps",
+                 color(betterf3::data::fpsColor(m_fps), ColorRole::Emphasis));
+        if (m_fps > 0) {
+            char frameTime[32];
+            std::snprintf(frameTime, sizeof(frameTime), "  /  %.1f ms",
+                          1000.0 / static_cast<double>(m_fps));
+            line.add(frameTime, color(betterf3::data::ColorLocationValue, ColorRole::Value));
+        }
+        leftLines.push_back(std::move(line));
+        hasLeftGroup = true;
+    }
+
+    if (config.showGameTick && world.hasPlayer && playerTickMs > 0.0f) {
+        appendGroupSpacer(leftLines, hasLeftGroup, config.spaceModules);
+        const float tps = std::clamp(1000.0f / playerTickMs, 0.0f, 20.0f);
+        char tickText[80];
+        std::snprintf(tickText, sizeof(tickText), "%.1f ms  (%.1f TPS)",
+                      static_cast<double>(playerTickMs), static_cast<double>(tps));
+        addKeyValue(leftLines, "Game Tick", tickText,
+                    color(betterf3::data::ColorServerName, ColorRole::Label),
+                    color(betterf3::data::ColorServerValue, ColorRole::Value));
+        hasLeftGroup = true;
+    }
+
+    const bool showBlock = config.showBlockCoordinates && world.hasBlock;
+    const bool showChunk = config.showChunkCoordinates && world.hasChunk;
+    const bool showCoordinateGroup = world.hasPlayer &&
+        (config.showCoordinates || showBlock || showChunk);
     if (showCoordinateGroup) {
         appendGroupSpacer(leftLines, hasLeftGroup, config.spaceModules);
         if (config.showCoordinates) {
             DebugLine line;
             line.add("XYZ: ", color(betterf3::data::ColorCoordsName, ColorRole::Label));
-            line.add(betterf3::data::formatCoordinate(position.x) + "  ",
+            line.add(betterf3::data::formatCoordinate(world.position.x) + "  ",
                      color(betterf3::data::ColorCoordX, ColorRole::Emphasis));
-            line.add(betterf3::data::formatCoordinate(position.y) + "  ",
+            line.add(betterf3::data::formatCoordinate(world.position.y) + "  ",
                      color(betterf3::data::ColorCoordY, ColorRole::Emphasis));
-            line.add(betterf3::data::formatCoordinate(position.z),
+            line.add(betterf3::data::formatCoordinate(world.position.z),
                      color(betterf3::data::ColorCoordZ, ColorRole::Emphasis));
             leftLines.push_back(std::move(line));
         }
         if (showBlock) {
             DebugLine line;
             line.add("Block: ", color(betterf3::data::ColorCoordsName, ColorRole::Label));
-            line.add(std::to_string(block->x) + "  ", color(betterf3::data::ColorCoordX, ColorRole::Emphasis));
-            line.add(std::to_string(block->y) + "  ", color(betterf3::data::ColorCoordY, ColorRole::Emphasis));
-            line.add(std::to_string(block->z), color(betterf3::data::ColorCoordZ, ColorRole::Emphasis));
+            line.add(std::to_string(world.block.x) + "  ", color(betterf3::data::ColorCoordX, ColorRole::Emphasis));
+            line.add(std::to_string(world.block.y) + "  ", color(betterf3::data::ColorCoordY, ColorRole::Emphasis));
+            line.add(std::to_string(world.block.z), color(betterf3::data::ColorCoordZ, ColorRole::Emphasis));
             leftLines.push_back(std::move(line));
         }
         if (showChunk) {
-            const int chunkX = betterf3::data::chunkCoordinate(block->x);
-            const int chunkZ = betterf3::data::chunkCoordinate(block->z);
-            DebugLine line;
-            line.add("Chunk: ", color(betterf3::data::ColorChunksName, ColorRole::Label));
-            line.add(std::to_string(chunkX) + ", " + std::to_string(chunkZ),
-                     color(betterf3::data::ColorChunksValue, ColorRole::Emphasis));
-            leftLines.push_back(std::move(line));
+            DebugLine relative;
+            relative.add("Chunk Relative: ", color(betterf3::data::ColorChunksName, ColorRole::Label));
+            relative.add(std::to_string(world.chunk.relativeX) + "  " +
+                         std::to_string(world.chunk.relativeY) + "  " +
+                         std::to_string(world.chunk.relativeZ),
+                         color(betterf3::data::ColorChunksValue, ColorRole::Emphasis));
+            leftLines.push_back(std::move(relative));
+
+            DebugLine coordinates;
+            coordinates.add("Chunk Coordinates: ", color(betterf3::data::ColorChunksName, ColorRole::Label));
+            coordinates.add(std::to_string(world.chunk.chunkX) + "  " +
+                            std::to_string(world.chunk.chunkY) + "  " +
+                            std::to_string(world.chunk.chunkZ),
+                            color(betterf3::data::ColorChunksValue, ColorRole::Emphasis));
+            leftLines.push_back(std::move(coordinates));
         }
         hasLeftGroup = true;
     }
 
-    const bool showLocationGroup =
-        (config.showFacing && hasRotation) || (config.showRotation && hasRotation) ||
-        config.showDimension || config.showSpeed;
-    if (showLocationGroup) {
+    const bool hasLocationGroup = world.hasPlayer && (
+        (config.showFacing && world.hasRotation) || (config.showRotation && world.hasRotation) ||
+        config.showDimension || config.showSpeed);
+    if (hasLocationGroup) {
         appendGroupSpacer(leftLines, hasLeftGroup, config.spaceModules);
-        if (config.showFacing && hasRotation) {
-            addKeyValue(leftLines, "Facing", betterf3::data::facing(rotation.y),
+        if (config.showFacing && world.hasRotation) {
+            addKeyValue(leftLines, "Facing", betterf3::data::facing(world.rotation.y),
                         color(betterf3::data::ColorLocationName, ColorRole::Label),
                         color(betterf3::data::ColorLocationValue, ColorRole::Value));
         }
-        if (config.showRotation && hasRotation) {
-            addKeyValue(leftLines, "Rotation", betterf3::data::formatRotation(rotation.y, rotation.x),
+        if (config.showRotation && world.hasRotation) {
+            addKeyValue(leftLines, "Rotation",
+                        betterf3::data::formatRotation(world.rotation.y, world.rotation.x),
                         color(betterf3::data::ColorLocationName, ColorRole::Label),
                         color(betterf3::data::ColorLocationValue, ColorRole::Value));
         }
         if (config.showDimension) {
-            addKeyValue(leftLines, "Dimension", dimensionLabel(dimensionId),
+            addKeyValue(leftLines, "Dimension", dimensionLabel(world.dimensionId),
                         color(betterf3::data::ColorLocationName, ColorRole::Label),
                         color(betterf3::data::ColorLocationValue, ColorRole::Value));
         }
         if (config.showSpeed) {
-            addKeyValue(leftLines, "Speed", formatSpeed(m_speed),
+            addKeyValue(leftLines, "Speed", formatSpeed(world.speed),
                         color(betterf3::data::ColorLocationName, ColorRole::Label),
                         color(betterf3::data::ColorLocationValue, ColorRole::Value));
         }
+        hasLeftGroup = true;
+    }
+
+    const bool hasEnvironmentGroup = world.hasPlayer && (
+        (config.showWorldTime && world.hasWorldTime) || (config.showWeather && world.hasWeather) ||
+        (config.showLighting && world.hasBrightness) ||
+        (config.showHighestBlock && world.hasHighestBlockQuery));
+    if (hasEnvironmentGroup) {
+        appendGroupSpacer(leftLines, hasLeftGroup, config.spaceModules);
+        if (config.showWorldTime && world.hasWorldTime) {
+            addKeyValue(leftLines, "World Time", betterf3::data::formatWorldClock(world.worldTicks),
+                        color(betterf3::data::ColorLocationName, ColorRole::Label),
+                        color(betterf3::data::ColorLocationValue, ColorRole::Value));
+        }
+        if (config.showWeather && world.hasWeather) {
+            char weather[64];
+            std::snprintf(weather, sizeof(weather), "%s  Rain %d%%  Thunder %d%%",
+                          betterf3::data::weatherName(world.rainLevel, world.lightningLevel),
+                          static_cast<int>(std::lround(std::clamp(world.rainLevel, 0.0f, 1.0f) * 100.0f)),
+                          static_cast<int>(std::lround(std::clamp(world.lightningLevel, 0.0f, 1.0f) * 100.0f)));
+            addKeyValue(leftLines, "Weather", weather,
+                        color(betterf3::data::ColorLocationName, ColorRole::Label),
+                        color(betterf3::data::ColorLocationValue, ColorRole::Value));
+        }
+        if (config.showLighting && world.hasBrightness) {
+            addKeyValue(leftLines, "Light", std::to_string(world.lightLevel) + "/15 (combined brightness)",
+                        color(betterf3::data::ColorLocationName, ColorRole::Label),
+                        color(betterf3::data::ColorLocationValue, ColorRole::Value));
+        }
+        if (config.showHighestBlock && world.hasHighestBlockQuery) {
+            const std::string highest = world.hasHighestBlock
+                ? std::to_string(world.highestBlockY)
+                : (world.highestBlockScanning ? "Scanning..." : "None in height range");
+            addKeyValue(leftLines, "Highest Solid Block", highest,
+                        color(betterf3::data::ColorLocationName, ColorRole::Label),
+                        color(betterf3::data::ColorLocationValue, ColorRole::Value));
+        }
+        hasLeftGroup = true;
+    }
+
+    if (world.hasPlayer && config.showNearbyEntities && world.hasEntities) {
+        appendGroupSpacer(leftLines, hasLeftGroup, config.spaceModules);
+        addKeyValue(leftLines, "Nearby Entities", std::to_string(world.entityTotal),
+                    color(betterf3::data::ColorEntitiesName, ColorRole::Label),
+                    color(betterf3::data::ColorEntitiesValue, ColorRole::Value));
+        char entityCounts[80];
+        std::snprintf(entityCounts, sizeof(entityCounts), "Players: %d  Mobs: %d  Other: %d",
+                      world.entityPlayers, world.entityMobs,
+                      std::max(0, world.entityTotal - world.entityPlayers - world.entityMobs));
+        addKeyValue(leftLines, "Breakdown", entityCounts,
+                    color(betterf3::data::ColorEntitiesName, ColorRole::Label),
+                    color(betterf3::data::ColorEntitiesValue, ColorRole::Value));
+    }
+
+    if (config.showSystem) {
+        addKeyValue(rightLines, "Local Time", localClock(),
+                    color(betterf3::data::ColorSystemName, ColorRole::Label),
+                    color(betterf3::data::ColorSystemValue, ColorRole::Value));
+        addKeyValue(rightLines, "OS", system.os.empty() ? "Unknown" : compactText(system.os, 44),
+                    color(betterf3::data::ColorSystemName, ColorRole::Label),
+                    color(betterf3::data::ColorSystemValue, ColorRole::Value));
+        addKeyValue(rightLines, "Runtime", "Bedrock Native",
+                    color(betterf3::data::ColorSystemName, ColorRole::Label),
+                    color(betterf3::data::ColorSystemValue, ColorRole::Value));
+        addKeyValue(rightLines, "Memory Usage", formatMemoryUsage(system.memory),
+                    color(betterf3::data::ColorSystemName, ColorRole::Label),
+                    color(betterf3::data::ColorSystemValue, ColorRole::Value));
+        addKeyValue(rightLines, "Process RSS", formatProcessMemory(system.memory.processRssKb),
+                    color(betterf3::data::ColorSystemName, ColorRole::Label),
+                    color(betterf3::data::ColorSystemValue, ColorRole::Value));
+        std::string cpuText = system.cpuModel.empty() ? "Unavailable" : compactText(system.cpuModel, 56);
+        if (system.cpuCores > 0) cpuText = std::to_string(system.cpuCores) + "x " + cpuText;
+        addKeyValue(rightLines, "CPU", std::move(cpuText),
+                    color(betterf3::data::ColorSystemName, ColorRole::Label),
+                    color(betterf3::data::ColorSystemValue, ColorRole::Value));
+        if (renderer.displayWidth > 0 && renderer.displayHeight > 0) {
+            addKeyValue(rightLines, "Display", std::to_string(renderer.displayWidth) + " x " +
+                        std::to_string(renderer.displayHeight),
+                        color(betterf3::data::ColorSystemName, ColorRole::Label),
+                        color(betterf3::data::ColorSystemValue, ColorRole::Value));
+        }
+        if (!renderer.vendor.empty()) {
+            addKeyValue(rightLines, "GPU Vendor", compactText(renderer.vendor, 36),
+                        color(betterf3::data::ColorSystemName, ColorRole::Label),
+                        color(betterf3::data::ColorSystemValue, ColorRole::Value));
+        }
+        if (!renderer.renderer.empty()) {
+            addKeyValue(rightLines, "GPU", compactText(renderer.renderer, 52),
+                        color(betterf3::data::ColorSystemName, ColorRole::Label),
+                        color(betterf3::data::ColorSystemValue, ColorRole::Value));
+        }
+        if (!renderer.version.empty()) {
+            addKeyValue(rightLines, "Graphics API / Driver", compactText(renderer.version, 54),
+                        color(betterf3::data::ColorSystemName, ColorRole::Label),
+                        color(betterf3::data::ColorSystemValue, ColorRole::Value));
+        }
+        addKeyValue(rightLines, "Mod", std::string(bettertools::Name) + " v" +
+                    std::string(bettertools::Version),
+                    color(betterf3::data::ColorSystemName, ColorRole::Label),
+                    color(betterf3::data::ColorSystemValue, ColorRole::Value));
     }
 
     if (config.showTarget) {
-        std::string targetLabel = "Target";
-        std::string targetValue = "None";
-        auto* levelObject = player->level();
-        auto* hit = usablePointer(levelObject) ? levelObject->storedHitResult() : nullptr;
-        if (usablePointer(hit)) {
-            if (hit->type() == 0) {
-                const auto targetBlock = hit->blockPosition();
-                targetLabel = "Targeted Block";
-                targetValue = std::to_string(targetBlock.x) + ", " +
-                              std::to_string(targetBlock.y) + ", " + std::to_string(targetBlock.z);
-            } else if (hit->type() == 1) {
-                targetLabel = "Targeted Entity";
-                targetValue = "Entity";
+        appendGroupSpacer(rightLines, !rightLines.empty(), config.spaceModules);
+        if (world.targetType == 0) {
+            const auto& target = world.targetBlock;
+            addKeyValue(rightLines, "Targeted Block",
+                        std::to_string(target.x) + ", " + std::to_string(target.y) + ", " + std::to_string(target.z),
+                        color(betterf3::data::ColorTargetName, ColorRole::Label),
+                        color(betterf3::data::ColorTargetValue, ColorRole::Value));
+            if (!world.targetBlockId.empty()) {
+                addKeyValue(rightLines, "Block ID", world.targetBlockId,
+                            color(betterf3::data::ColorTargetName, ColorRole::Label),
+                            color(betterf3::data::ColorTargetValue, ColorRole::Value));
             }
+            if (world.targetBlockFace >= 0) {
+                addKeyValue(rightLines, "Block Face", betterf3::data::blockFace(world.targetBlockFace),
+                            color(betterf3::data::ColorTargetName, ColorRole::Label),
+                            color(betterf3::data::ColorTargetValue, ColorRole::Value));
+            }
+            if (world.targetLightEmission >= 0) {
+                addKeyValue(rightLines, "Light Emission", std::to_string(world.targetLightEmission),
+                            color(betterf3::data::ColorTargetName, ColorRole::Label),
+                            color(betterf3::data::ColorTargetValue, ColorRole::Value));
+            }
+            if (world.hasTargetDistance) {
+                char distance[48];
+                std::snprintf(distance, sizeof(distance), "%.2f blocks", static_cast<double>(world.targetDistance));
+                addKeyValue(rightLines, "Distance", distance,
+                            color(betterf3::data::ColorTargetName, ColorRole::Label),
+                            color(betterf3::data::ColorTargetValue, ColorRole::Value));
+            }
+            addKeyValue(rightLines, "Targeted Fluid", "Not exposed by Bedrock hit data",
+                        color(betterf3::data::ColorTargetName, ColorRole::Label),
+                        color(betterf3::data::ColorTargetValue, ColorRole::Value));
+        } else if (world.targetType == 1) {
+            addKeyValue(rightLines, "Targeted Entity",
+                        world.targetEntityType.empty() ? "Entity" : world.targetEntityType,
+                        color(betterf3::data::ColorTargetName, ColorRole::Label),
+                        color(betterf3::data::ColorTargetValue, ColorRole::Value));
+            if (world.hasTargetDistance) {
+                char distance[48];
+                std::snprintf(distance, sizeof(distance), "%.2f blocks", static_cast<double>(world.targetDistance));
+                addKeyValue(rightLines, "Distance", distance,
+                            color(betterf3::data::ColorTargetName, ColorRole::Label),
+                            color(betterf3::data::ColorTargetValue, ColorRole::Value));
+            }
+        } else {
+            addKeyValue(rightLines, "Target", "None",
+                        color(betterf3::data::ColorTargetName, ColorRole::Label),
+                        color(betterf3::data::ColorTargetValue, ColorRole::Value));
         }
-        addKeyValue(rightLines, targetLabel, std::move(targetValue),
-                    color(betterf3::data::ColorTargetName, ColorRole::Label),
-                    color(betterf3::data::ColorTargetValue, ColorRole::Value));
     }
 
     const float leftWidth = betterf3::data::columnWidth(leftLines, fontSize, paddingX);
@@ -488,10 +952,27 @@ void BetterF3Module::onFrame() {
 
     pl::modmenu::submitDrawCommands(moduleId, commands);
     submitEditor(leftWidth, leftHeight, rightX, rightY, rightWidth, rightHeight,
-                 config.showTarget, config);
+                 !rightLines.empty(), config);
 }
 
 void BetterF3Module::onDisable() {
+    {
+        std::lock_guard worldUpdateLock(m_worldUpdateMutex);
+        {
+            std::lock_guard lock(m_telemetryMutex);
+            m_worldTelemetry = {};
+            m_previousPlayerTick = {};
+            m_playerTickMs = 0.0f;
+        }
+        m_lastLevel = nullptr;
+        m_hasSpeedSample = false;
+        m_speed = 0.0f;
+        m_lastEntityScan = {};
+        m_entityTotal = 0;
+        m_entityPlayers = 0;
+        m_entityMobs = 0;
+        m_highestBlockScanner.reset();
+    }
     pl::modmenu::submitDrawCommands(moduleId, std::span<const pl::modmenu::DrawCommand>{});
     pl::modmenu::submitHudEditorElements(moduleId, std::span<const pl::modmenu::HudEditorElement>{});
 }
@@ -500,7 +981,11 @@ void BetterF3Module::onMenuRegistered() {
     using namespace pl::modmenu;
     ConfigSchemaBuilder schema;
     schema.defaultCategory("information")
-        .category("information", "Information", "Choose which live debug values to display")
+        .category("information", "Version & Performance", "Client version, FPS, and tick timing")
+        .category("world", "Player & World", "Coordinates, dimension, movement, and nearby actors")
+        .category("environment", "Environment", "World time, weather, lighting, and terrain")
+        .category("target", "Crosshair Target", "Block and entity hit details")
+        .category("system", "System & Graphics", "OS memory, CPU, display, and GPU telemetry")
         .category("appearance", "Appearance", "Match the compact BetterF3 overlay style")
         .category("palette", "Custom Colors", "Used when Classic BetterF3 Colors is off")
         .category("editor", "HUD Editor", "Placement and snapping");
@@ -519,15 +1004,23 @@ void BetterF3Module::onMenuRegistered() {
         value.defaultValue = defaultValue;
         schema.node(std::move(value));
     };
-    toggle("m_showFps", "FPS", "information", "true");
-    toggle("m_showCoordinates", "Precise Coordinates", "information", "true");
-    toggle("m_showBlockCoordinates", "Block Coordinates", "information", "true");
-    toggle("m_showChunkCoordinates", "Chunk Coordinates", "information", "true");
-    toggle("m_showFacing", "Cardinal Direction", "information", "true");
-    toggle("m_showRotation", "Yaw and Pitch", "information", "true");
-    toggle("m_showDimension", "Dimension", "information", "true");
-    toggle("m_showSpeed", "Movement Speed", "information", "true");
-    toggle("m_showTarget", "Crosshair Target", "information", "true");
+    toggle("m_showVersion", "Bedrock Version", "information", "true");
+    toggle("m_showFps", "FPS and Frame Time", "information", "true");
+    toggle("m_showGameTick", "Game Tick / TPS", "information", "true");
+    toggle("m_showCoordinates", "Precise Coordinates", "world", "true");
+    toggle("m_showBlockCoordinates", "Block Coordinates", "world", "true");
+    toggle("m_showChunkCoordinates", "Chunk Coordinates", "world", "true");
+    toggle("m_showFacing", "Cardinal Direction", "world", "true");
+    toggle("m_showRotation", "Yaw and Pitch", "world", "true");
+    toggle("m_showDimension", "Dimension", "world", "true");
+    toggle("m_showSpeed", "Movement Speed", "world", "true");
+    toggle("m_showWorldTime", "World Time / Day", "environment", "true");
+    toggle("m_showWeather", "Weather", "environment", "true");
+    toggle("m_showLighting", "Block Brightness", "environment", "true");
+    toggle("m_showHighestBlock", "Highest Solid Block", "environment", "true");
+    toggle("m_showNearbyEntities", "Nearby Entity Counts", "world", "true");
+    toggle("m_showSystem", "System and Graphics Telemetry", "system", "true");
+    toggle("m_showTarget", "Crosshair Target Details", "target", "true");
 
     toggle("m_background", "Line Backgrounds", "appearance", "true");
     auto opacity = node("m_backgroundOpacity", "Background Opacity", "appearance", ConfigControlTypeV2::SliderFloat);
@@ -614,7 +1107,9 @@ void BetterF3Module::loadConfig(const nlohmann::json& j) {
     readFloat("m_gridSize", m_settings.gridSize, 1.0f, 100.0f);
     readFloat("m_gridGap", m_settings.gridGap, 0.0f, 100.0f);
     readFloat("m_snapDistance", m_settings.snapDistance, 1.0f, 100.0f);
+    readBool("m_showVersion", m_settings.showVersion);
     readBool("m_showFps", m_settings.showFps);
+    readBool("m_showGameTick", m_settings.showGameTick);
     readBool("m_showCoordinates", m_settings.showCoordinates);
     readBool("m_showBlockCoordinates", m_settings.showBlockCoordinates);
     readBool("m_showChunkCoordinates", m_settings.showChunkCoordinates);
@@ -622,6 +1117,12 @@ void BetterF3Module::loadConfig(const nlohmann::json& j) {
     readBool("m_showRotation", m_settings.showRotation);
     readBool("m_showDimension", m_settings.showDimension);
     readBool("m_showSpeed", m_settings.showSpeed);
+    readBool("m_showWorldTime", m_settings.showWorldTime);
+    readBool("m_showWeather", m_settings.showWeather);
+    readBool("m_showLighting", m_settings.showLighting);
+    readBool("m_showHighestBlock", m_settings.showHighestBlock);
+    readBool("m_showNearbyEntities", m_settings.showNearbyEntities);
+    readBool("m_showSystem", m_settings.showSystem);
     readBool("m_showTarget", m_settings.showTarget);
     readBool("m_background", m_settings.background);
     readBool("m_shadowText", m_settings.shadowText);
@@ -665,7 +1166,9 @@ void BetterF3Module::saveConfig(nlohmann::json& j) {
     j["m_gridSize"] = m_settings.gridSize;
     j["m_gridGap"] = m_settings.gridGap;
     j["m_snapDistance"] = m_settings.snapDistance;
+    j["m_showVersion"] = m_settings.showVersion;
     j["m_showFps"] = m_settings.showFps;
+    j["m_showGameTick"] = m_settings.showGameTick;
     j["m_showCoordinates"] = m_settings.showCoordinates;
     j["m_showBlockCoordinates"] = m_settings.showBlockCoordinates;
     j["m_showChunkCoordinates"] = m_settings.showChunkCoordinates;
@@ -673,6 +1176,12 @@ void BetterF3Module::saveConfig(nlohmann::json& j) {
     j["m_showRotation"] = m_settings.showRotation;
     j["m_showDimension"] = m_settings.showDimension;
     j["m_showSpeed"] = m_settings.showSpeed;
+    j["m_showWorldTime"] = m_settings.showWorldTime;
+    j["m_showWeather"] = m_settings.showWeather;
+    j["m_showLighting"] = m_settings.showLighting;
+    j["m_showHighestBlock"] = m_settings.showHighestBlock;
+    j["m_showNearbyEntities"] = m_settings.showNearbyEntities;
+    j["m_showSystem"] = m_settings.showSystem;
     j["m_showTarget"] = m_settings.showTarget;
     j["m_background"] = m_settings.background;
     j["m_shadowText"] = m_settings.shadowText;
