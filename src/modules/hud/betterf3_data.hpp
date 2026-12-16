@@ -87,6 +87,36 @@ inline std::optional<BlockPosition> blockPosition(float x, float y, float z) {
     return BlockPosition{*blockX, *blockY, *blockZ};
 }
 
+struct WorldPosition {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+inline bool finitePosition(const WorldPosition& position) noexcept {
+    return std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z);
+}
+
+inline std::optional<WorldPosition> resolvePlayerWorldPosition(
+    const WorldPosition& actorPosition,
+    const WorldPosition& boundsMin,
+    const WorldPosition& boundsMax) noexcept {
+    const bool validBounds = finitePosition(boundsMin) && finitePosition(boundsMax) &&
+        boundsMax.x > boundsMin.x && boundsMax.y > boundsMin.y && boundsMax.z > boundsMin.z;
+    if (validBounds) {
+        const WorldPosition resolved{
+            std::isfinite(actorPosition.x) ? actorPosition.x : boundsMin.x * 0.5f + boundsMax.x * 0.5f,
+            boundsMin.y,
+            std::isfinite(actorPosition.z) ? actorPosition.z : boundsMin.z * 0.5f + boundsMax.z * 0.5f,
+        };
+        if (finitePosition(resolved)) return resolved;
+    }
+
+    // Retain the native actor position when no usable world-space AABB exists.
+    if (finitePosition(actorPosition)) return actorPosition;
+    return std::nullopt;
+}
+
 struct ChunkCoordinates {
     int chunkX = 0;
     int chunkY = 0;

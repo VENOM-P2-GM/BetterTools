@@ -11,6 +11,7 @@
 #include <bettertools/memory/Signatures.hpp>
 #include <bettertools/sdk/client/ClientInstance.hpp>
 #include <bettertools/sdk/render/Block.hpp>
+#include <bettertools/sdk/SafeRead.hpp>
 #include <bettertools/sdk/world/Actor.hpp>
 #include <bettertools/sdk/world/BlockSource.hpp>
 #include <bettertools/sdk/world/Dimension.hpp>
@@ -128,23 +129,39 @@ bool finiteVector(const bettertools::sdk::Vec3& value) {
     return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 }
 
+bool safePlayerBounds(SdkPlayer* player, bettertools::sdk::AABB& bounds) {
+    using namespace bettertools::sdk;
+    constexpr std::size_t componentOffset = offsets::Actor::mStateVectorComponent +
+                                            offsets::BuiltInActorComponents::mAABBShapeComponent;
+    std::uintptr_t componentFieldAddress{};
+    if (!checkedAddress(player, componentOffset, componentFieldAddress)) return false;
+
+    void* component{};
+    if (!safeReadValue(reinterpret_cast<const void*>(componentFieldAddress), component) ||
+        !usablePointer(component)) return false;
+
+    std::uintptr_t boundsAddress{};
+    if (!checkedAddress(component, offsets::AABBShapeComponent::mAABB, boundsAddress)) return false;
+    return safeReadValue(reinterpret_cast<const void*>(boundsAddress), bounds);
+}
+
 bool playerWorldPosition(SdkPlayer* player, bettertools::sdk::Vec3& position) {
     if (!usablePointer(player) || !usablePointer(player->stateVectorComponent())) return false;
 
-    // Use Bedrock's native actor position for XYZ so it matches the game's
-    // world-coordinate display. The AABB is only a fallback when that value
-    // is invalid; its minimum Y represents the feet position.
-    position = player->position();
-    if (finiteVector(position)) return true;
+    const auto nativePosition = player->position();
+    bettertools::sdk::AABB bounds{};
+    safePlayerBounds(player, bounds);
 
-    const auto bounds = player->bounds();
-    if (finiteVector(bounds.min) && finiteVector(bounds.max) &&
-        bounds.max.x > bounds.min.x && bounds.max.y > bounds.min.y && bounds.max.z > bounds.min.z) {
-        position = {(bounds.min.x + bounds.max.x) * 0.5f, bounds.min.y,
-                    (bounds.min.z + bounds.max.z) * 0.5f};
-        return true;
-    }
-    return false;
+    // Bedrock's actor origin may sit above the feet, while the game's Position
+    // and Block coordinates are feet-based. Prefer native X/Z, but take Y from
+    // the world-space AABB's minimum when valid.
+    const auto resolvedPosition = betterf3::data::resolvePlayerWorldPosition(
+        {nativePosition.x, nativePosition.y, nativePosition.z},
+        {bounds.min.x, bounds.min.y, bounds.min.z},
+        {bounds.max.x, bounds.max.y, bounds.max.z});
+    if (!resolvedPosition) return false;
+    position = {resolvedPosition->x, resolvedPosition->y, resolvedPosition->z};
+    return true;
 }
 
 std::string compactText(std::string value, std::size_t maxCharacters) {

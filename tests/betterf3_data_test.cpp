@@ -22,6 +22,25 @@ int main() {
     const auto screenshotBlock = blockPosition(-3.300f, 33.0f, -6.497f);
     assert(screenshotBlock && screenshotBlock->x == -4 && screenshotBlock->y == 33 && screenshotBlock->z == -7);
 
+    // Regression case: the native actor origin is above the feet, but the
+    // game's displayed block position uses the AABB's minimum Y.
+    const WorldPosition actorPosition{40.453f, -58.380f, -8.453f};
+    const auto feetPosition = resolvePlayerWorldPosition(
+        actorPosition,
+        WorldPosition{40.153f, -59.999f, -8.753f},
+        WorldPosition{40.753f, -58.199f, -8.153f});
+    assert(feetPosition);
+    assert(feetPosition->x == actorPosition.x && feetPosition->y == -59.999f &&
+           feetPosition->z == actorPosition.z);
+    const auto actorOriginBlock = blockPosition(actorPosition.x, actorPosition.y, actorPosition.z);
+    const auto feetBlock = blockPosition(feetPosition->x, feetPosition->y, feetPosition->z);
+    assert(actorOriginBlock && actorOriginBlock->y == -59);
+    assert(feetBlock && feetBlock->x == 40 && feetBlock->y == -60 && feetBlock->z == -9);
+
+    const auto nativeFallback = resolvePlayerWorldPosition(actorPosition, WorldPosition{}, WorldPosition{});
+    assert(nativeFallback && nativeFallback->x == actorPosition.x &&
+           nativeFallback->y == actorPosition.y && nativeFallback->z == actorPosition.z);
+
     assert(chunkCoordinate(0) == 0);
     assert(chunkCoordinate(15) == 0);
     assert(chunkCoordinate(16) == 1);
