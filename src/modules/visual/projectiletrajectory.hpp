@@ -29,28 +29,28 @@ public:
     bool m_enabledFirework = true;
     bool m_enabledIceBall = true;
 
-    // Trajectory line
+    // Trajectory line - matched to Modrinth preview 4: thin white line from bow string
     bool m_trajectory = true;
-    float m_trajectoryThickness = 1.8f;
-    float m_trajectoryOpacity = 0.95f;
+    float m_trajectoryThickness = 1.0f;
+    float m_trajectoryOpacity = 0.85f;
     int m_trajectoryMaxSteps = 100;
-    std::uint32_t m_trajectoryColor = 0xFF00FFFFu; // cyan
+    std::uint32_t m_trajectoryColor = 0xFFFFFFFFu; // white - like preview 4
     bool m_trajectoryRainbow = false;
     bool m_trajectoryPulse = false;
     float m_trajectoryAnimationSpeed = 0.3f;
-    bool m_trajectoryFromHand = true; // true = start from item/hand, false = from eye/crosshair
+    bool m_trajectoryFromHand = true; // true = start from bow string/muzzle
     float m_handForward = 0.30f;
     float m_handRight = 0.18f;
     float m_handDown = 0.20f;
-    bool m_trajectoryFade = true; // fade alpha with distance
-    float m_trajectoryFadePower = 0.7f; // 0 = no fade, 1 = fade to transparent
+    bool m_trajectoryFade = true;
+    float m_trajectoryFadePower = 0.45f;
 
-    // Hit highlight (block)
+    // Hit highlight (subtle - preview shows just line end, no big box)
     bool m_hitHighlight = true;
-    float m_hitHighlightThickness = 2.0f;
-    float m_hitHighlightOpacity = 1.0f;
-    float m_hitHighlightExpand = 0.012f;
-    std::uint32_t m_hitHighlightColor = 0xFFFF5555u; // red
+    float m_hitHighlightThickness = 1.4f;
+    float m_hitHighlightOpacity = 0.9f;
+    float m_hitHighlightExpand = 0.008f;
+    std::uint32_t m_hitHighlightColor = 0xFFFFFFFFu; // white subtle
 
     // Entity highlight
     bool m_entityHighlight = true;
