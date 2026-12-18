@@ -189,7 +189,6 @@ static ProjKind classifyItem(const std::string& rawId) {
     if (containsIgnoreCase(rawId, "potion")) return ProjKind::Potion;
     if (containsIgnoreCase(rawId, "fishing_rod")) return ProjKind::FishingRod;
     if (containsIgnoreCase(rawId, "wind_charge") || containsIgnoreCase(rawId, "windcharge") || (containsIgnoreCase(rawId, "wind") && containsIgnoreCase(rawId, "charge"))) return ProjKind::WindCharge;
-    if (containsIgnoreCase(rawId, "firework") || containsIgnoreCase(rawId, "rocket") || containsIgnoreCase(rawId, "fire_charge")) return ProjKind::Firework;
     if (containsIgnoreCase(rawId, "ice_bomb") || containsIgnoreCase(rawId, "ice_ball")) return ProjKind::IceBall;
     return ProjKind::None;
 }
