@@ -25,7 +25,7 @@ public:
     bool weaponOnly = false;
     int targetMode = 2; // Players, Mobs, Both.
     int aimPoint = 2; // Head, Chest, Center, Nearest Point.
-    int targetSelection = 1; // Closest, Crosshair, Lowest Health, Priority.
+    int targetSelection = 1; // Closest, Crosshair, Priority (health mode requires a verified health accessor).
 
 private:
     void* m_trackedPlayer = nullptr;

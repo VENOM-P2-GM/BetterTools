@@ -67,7 +67,7 @@ int parseRadio(const nlohmann::json& j, const char* key, int fallback, int maxIn
             const char* const* labels = nullptr;
             static const char* targetModes[]{"Players", "Mobs", "Both"};
             static const char* points[]{"Head", "Chest", "Center", "Nearest Point"};
-            static const char* selections[]{"Closest", "Crosshair", "Lowest Health", "Priority"};
+            static const char* selections[]{"Closest", "Crosshair", "Priority"};
             if (std::string_view(key) == "targetMode") labels = targetModes;
             else if (std::string_view(key) == "aimPoint") labels = points;
             else if (std::string_view(key) == "targetSelection") labels = selections;
@@ -175,9 +175,7 @@ void AimAssistModule::onLocalPlayerTick(void* playerPtr) {
         const float angular = std::sqrt(yawDelta*yawDelta + pitchDelta*pitchDelta);
         if (angular > safeFov) continue;
         float score = targetSelection == 0 ? squaredDistance(origin, point) : angular; // Closest or Crosshair.
-        if (targetSelection == 3 && candidate == m_previousTarget) score = -1.0f; // Keep current target if still valid.
-        // Lowest Health cannot be selected safely until BetterTools exposes a
-        // verified health accessor; use crosshair score rather than guessing from hurt-time.
+        if (targetSelection == 2 && candidate == m_previousTarget) score = -1.0f; // Keep current target if still valid.
         if (score >= bestScore) continue;
         bestScore = score;
         target = candidate;
@@ -234,7 +232,7 @@ void AimAssistModule::loadConfig(const nlohmann::json& j) {
     try { if (j.contains("aimStrength")) aimStrength = std::clamp(j["aimStrength"].get<float>(), 0.05f, 1.0f); } catch (...) {}
     targetMode = parseRadio(j, "targetMode", targetMode, 2);
     aimPoint = parseRadio(j, "aimPoint", aimPoint, 3);
-    targetSelection = parseRadio(j, "targetSelection", targetSelection, 3);
+    targetSelection = parseRadio(j, "targetSelection", targetSelection, 2);
 }
 void AimAssistModule::saveConfig(nlohmann::json& j) {
     Module::saveConfig(j);
@@ -250,5 +248,5 @@ void AimAssistModule::saveConfig(nlohmann::json& j) {
     j["weaponOnly"] = weaponOnly;
     j["targetMode"] = radioValue(std::clamp(targetMode, 0, 2), {"Players", "Mobs", "Both"});
     j["aimPoint"] = radioValue(std::clamp(aimPoint, 0, 3), {"Head", "Chest", "Center", "Nearest Point"});
-    j["targetSelection"] = radioValue(std::clamp(targetSelection, 0, 3), {"Closest", "Crosshair", "Lowest Health", "Priority"});
+    j["targetSelection"] = radioValue(std::clamp(targetSelection, 0, 2), {"Closest", "Crosshair", "Priority"});
 }
