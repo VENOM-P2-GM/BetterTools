@@ -167,7 +167,7 @@ static bool firstSolidBetween(Vec3 from, Vec3 to, void* region, BlockPos& outBlo
 }
 
 // Which projectile are we holding?
-enum class ProjKind { None, Bow, Crossbow, Trident, Snowball, Egg, EnderPearl, Potion, ExpBottle, FishingRod, WindCharge, Firework, IceBall };
+enum class ProjKind { None, Bow, Crossbow, Trident, Snowball, Egg, EnderPearl, ExpBottle, FishingRod, WindCharge, IceBall };
 
 static ProjKind classifyItem(const std::string& rawId) {
     if (rawId.empty()) return ProjKind::None;
@@ -186,7 +186,6 @@ static ProjKind classifyItem(const std::string& rawId) {
     }
     if (containsIgnoreCase(rawId, "ender_pearl") || containsIgnoreCase(rawId, "enderpearl")) return ProjKind::EnderPearl;
     if (containsIgnoreCase(rawId, "experience_bottle") || containsIgnoreCase(rawId, "xp_bottle") || containsIgnoreCase(rawId, "exp_bottle")) return ProjKind::ExpBottle;
-    if (containsIgnoreCase(rawId, "potion")) return ProjKind::Potion;
     if (containsIgnoreCase(rawId, "fishing_rod")) return ProjKind::FishingRod;
     if (containsIgnoreCase(rawId, "wind_charge") || containsIgnoreCase(rawId, "windcharge") || (containsIgnoreCase(rawId, "wind") && containsIgnoreCase(rawId, "charge"))) return ProjKind::WindCharge;
     if (containsIgnoreCase(rawId, "ice_bomb") || containsIgnoreCase(rawId, "ice_ball")) return ProjKind::IceBall;
@@ -202,11 +201,9 @@ static bool shouldShowForKind(ProjKind k) {
         case ProjKind::Snowball: return g_ptp->m_enabledSnowball;
         case ProjKind::Egg: return g_ptp->m_enabledEgg;
         case ProjKind::EnderPearl: return g_ptp->m_enabledEnderPearl;
-        case ProjKind::Potion: return g_ptp->m_enabledPotion;
         case ProjKind::ExpBottle: return g_ptp->m_enabledExpBottle;
         case ProjKind::FishingRod: return g_ptp->m_enabledFishingRod;
         case ProjKind::WindCharge: return g_ptp->m_enabledWindCharge;
-        case ProjKind::Firework: return g_ptp->m_enabledFirework;
         case ProjKind::IceBall: return g_ptp->m_enabledIceBall;
         default: return false;
     }
@@ -265,44 +262,30 @@ static Physics physicsForKind(ProjKind k) {
         case ProjKind::EnderPearl:
             p.gravity = 0.03f * gravMult;
             p.drag = 0.99f;
-            p.power = g_ptp ? g_ptp->m_enderPearlPower : 1.65f;
+            p.power = g_ptp ? g_ptp->m_enderPearlPower : 1.9f;
             p.posDragAccel = false;
             p.pitchOffset = 0.0f;
-            break;
-        case ProjKind::Potion:
-            p.gravity = 0.05f * gravMult;
-            p.drag = 0.99f;
-            p.power = g_ptp ? g_ptp->m_potionPower : 0.5f;
-            p.pitchOffset = -20.0f; // as per Java: potion pitch -20 deg
-            p.posDragAccel = false;
             break;
         case ProjKind::ExpBottle:
             p.gravity = 0.07f * gravMult;
             p.drag = 0.99f;
-            p.power = g_ptp ? g_ptp->m_expBottlePower : 0.7f;
+            p.power = g_ptp ? g_ptp->m_expBottlePower : 0.6f;
             p.pitchOffset = -20.0f;
             p.posDragAccel = false;
             break;
         case ProjKind::FishingRod:
-            p.gravity = 0.03f * gravMult; // Bedrock bobber - tuned for accuracy
+            p.gravity = 0.03f * gravMult;
             p.drag = 0.99f;
-            p.power = g_ptp ? g_ptp->m_fishingRodPower : 1.1f;
+            p.power = g_ptp ? g_ptp->m_fishingRodPower : 0.8f;
             p.pitchOffset = -2.0f;
             p.posDragAccel = false;
             break;
         case ProjKind::WindCharge:
-            p.gravity = 0.03f * gravMult;
-            p.drag = 0.99f;
+            p.gravity = 0.0f * gravMult; // straight line
+            p.drag = 1.0f;
             p.power = g_ptp ? g_ptp->m_windChargePower : 1.9f;
             p.posDragAccel = false;
             p.pitchOffset = 0.0f;
-            break;
-        case ProjKind::Firework:
-            p.gravity = 0.015f * gravMult; // firework rises
-            p.drag = 0.99f;
-            p.power = g_ptp ? g_ptp->m_fireworkPower : 1.8f;
-            p.pitchOffset = -4.0f;
-            p.posDragAccel = false;
             break;
         case ProjKind::IceBall:
             p.gravity = 0.03f * gravMult;
@@ -379,18 +362,17 @@ static TrajectoryResult simulate(const Vec3& eye, const Vec2& rot, ProjKind kind
     Vec3 pos = eye;
     bool isMuzzle = (kind == ProjKind::Bow || kind == ProjKind::Crossbow || kind == ProjKind::Trident);
     bool isThrowable = (kind == ProjKind::Snowball || kind == ProjKind::Egg || kind == ProjKind::EnderPearl ||
-                       kind == ProjKind::Potion || kind == ProjKind::ExpBottle || kind == ProjKind::WindCharge ||
+                       kind == ProjKind::ExpBottle || kind == ProjKind::WindCharge ||
                        kind == ProjKind::IceBall);
-    bool isSpecial = (kind == ProjKind::FishingRod || kind == ProjKind::Firework);
+    bool isSpecial = (kind == ProjKind::FishingRod);
     bool useHand;
     if (isMuzzle) {
         useHand = g_ptp && g_ptp->m_muzzleFromHand;
     } else if (isThrowable) {
         useHand = g_ptp && g_ptp->m_trajectoryFromHand && !g_ptp->m_throwableFromEye;
     } else if (isSpecial) {
-        // FishingRod/Firework: use eye for accuracy, toggle via throwable eye switch
+        // FishingRod: use eye for accuracy, toggle via throwable eye switch
         useHand = g_ptp && g_ptp->m_trajectoryFromHand && !g_ptp->m_throwableFromEye;
-        // if m_muzzleFromHand false -> also force eye for specials
         if (g_ptp && !g_ptp->m_muzzleFromHand) useHand = false;
     } else {
         useHand = g_ptp && g_ptp->m_trajectoryFromHand;
@@ -423,11 +405,9 @@ static TrajectoryResult simulate(const Vec3& eye, const Vec2& rot, ProjKind kind
                 case ProjKind::Snowball:
                 case ProjKind::Egg: fwd = 0.42f; rgh = 0.16f; dwn = 0.14f; break;
                 case ProjKind::EnderPearl: fwd = 0.45f; rgh = 0.16f; dwn = 0.12f; break;
-                case ProjKind::Potion:
                 case ProjKind::ExpBottle: fwd = 0.40f; rgh = 0.14f; dwn = 0.10f; break;
                 case ProjKind::FishingRod: fwd = 0.45f; rgh = 0.20f; dwn = 0.15f; break;
                 case ProjKind::WindCharge: fwd = 0.40f; rgh = 0.15f; dwn = 0.12f; break;
-                case ProjKind::Firework: fwd = 0.50f; rgh = 0.18f; dwn = 0.16f; break;
                 case ProjKind::IceBall: fwd = 0.42f; rgh = 0.16f; dwn = 0.12f; break;
                 default: break;
             }
@@ -864,11 +844,9 @@ void ProjectileTrajectoryModule::loadConfig(const nlohmann::json& j) {
     m_enabledSnowball = j.value("m_enabledSnowball", m_enabledSnowball);
     m_enabledEgg = j.value("m_enabledEgg", m_enabledEgg);
     m_enabledEnderPearl = j.value("m_enabledEnderPearl", m_enabledEnderPearl);
-    m_enabledPotion = j.value("m_enabledPotion", m_enabledPotion);
     m_enabledExpBottle = j.value("m_enabledExpBottle", m_enabledExpBottle);
     m_enabledFishingRod = j.value("m_enabledFishingRod", m_enabledFishingRod);
     m_enabledWindCharge = j.value("m_enabledWindCharge", m_enabledWindCharge);
-    m_enabledFirework = j.value("m_enabledFirework", m_enabledFirework);
     m_enabledIceBall = j.value("m_enabledIceBall", m_enabledIceBall);
 
     m_trajectory = j.value("m_trajectory", m_trajectory);
@@ -914,11 +892,9 @@ void ProjectileTrajectoryModule::loadConfig(const nlohmann::json& j) {
     readFloat("m_tridentPower", m_tridentPower, 0.1f, 10.0f);
     readFloat("m_throwPower", m_throwPower, 0.1f, 10.0f);
     readFloat("m_enderPearlPower", m_enderPearlPower, 0.1f, 10.0f);
-    readFloat("m_potionPower", m_potionPower, 0.1f, 10.0f);
     readFloat("m_expBottlePower", m_expBottlePower, 0.1f, 10.0f);
     readFloat("m_fishingRodPower", m_fishingRodPower, 0.1f, 10.0f);
     readFloat("m_windChargePower", m_windChargePower, 0.1f, 10.0f);
-    readFloat("m_fireworkPower", m_fireworkPower, 0.1f, 10.0f);
     readFloat("m_iceBallPower", m_iceBallPower, 0.1f, 10.0f);
     readFloat("m_gravityMultiplier", m_gravityMultiplier, 0.1f, 3.0f);
     m_bowOnlyWhenDrawing = j.value("m_bowOnlyWhenDrawing", m_bowOnlyWhenDrawing);
@@ -932,11 +908,9 @@ void ProjectileTrajectoryModule::saveConfig(nlohmann::json& j) {
     j["m_enabledSnowball"] = m_enabledSnowball;
     j["m_enabledEgg"] = m_enabledEgg;
     j["m_enabledEnderPearl"] = m_enabledEnderPearl;
-    j["m_enabledPotion"] = m_enabledPotion;
     j["m_enabledExpBottle"] = m_enabledExpBottle;
     j["m_enabledFishingRod"] = m_enabledFishingRod;
     j["m_enabledWindCharge"] = m_enabledWindCharge;
-    j["m_enabledFirework"] = m_enabledFirework;
     j["m_enabledIceBall"] = m_enabledIceBall;
 
     j["m_trajectory"] = m_trajectory;
@@ -971,11 +945,9 @@ void ProjectileTrajectoryModule::saveConfig(nlohmann::json& j) {
     j["m_tridentPower"] = m_tridentPower;
     j["m_throwPower"] = m_throwPower;
     j["m_enderPearlPower"] = m_enderPearlPower;
-    j["m_potionPower"] = m_potionPower;
     j["m_expBottlePower"] = m_expBottlePower;
     j["m_fishingRodPower"] = m_fishingRodPower;
     j["m_windChargePower"] = m_windChargePower;
-    j["m_fireworkPower"] = m_fireworkPower;
     j["m_iceBallPower"] = m_iceBallPower;
     j["m_gravityMultiplier"] = m_gravityMultiplier;
     j["m_bowOnlyWhenDrawing"] = m_bowOnlyWhenDrawing;

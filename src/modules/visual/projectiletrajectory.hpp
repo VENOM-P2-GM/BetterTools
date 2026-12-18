@@ -22,11 +22,9 @@ public:
     bool m_enabledSnowball = true;
     bool m_enabledEgg = true;
     bool m_enabledEnderPearl = true;
-    bool m_enabledPotion = true;
     bool m_enabledExpBottle = true;
     bool m_enabledFishingRod = true;
     bool m_enabledWindCharge = true;
-    bool m_enabledFirework = true;
     bool m_enabledIceBall = true;
 
     // Trajectory line - matched to Modrinth preview 4: thin white line from bow string
@@ -43,7 +41,7 @@ public:
     float m_handRight = 0.18f;
     float m_handDown = 0.20f;
     bool m_throwableFromEye = true; // true = accurate crosshair (eye), false = unified from hand like bow 0.42/0.16
-    bool m_muzzleFromHand = true; // true = Bow/Crossbow/Trident/FishingRod/Firework from hand, false = from eye/crosshair
+    bool m_muzzleFromHand = true; // true = Bow/Crossbow/Trident from hand, false = from eye/crosshair
     bool m_trajectoryFade = true;
     float m_trajectoryFadePower = 0.45f;
 
@@ -64,12 +62,10 @@ public:
     float m_crossbowPower = 3.15f;
     float m_tridentPower = 3.0f;
     float m_throwPower = 1.5f;        // snowball / egg
-    float m_enderPearlPower = 1.65f;  // pearl goes slightly further
-    float m_potionPower = 0.5f;
-    float m_expBottlePower = 0.7f;
-    float m_fishingRodPower = 1.1f;
+    float m_enderPearlPower = 1.9f;
+    float m_expBottlePower = 0.6f;
+    float m_fishingRodPower = 0.8f;
     float m_windChargePower = 1.9f;
-    float m_fireworkPower = 1.8f;
     float m_iceBallPower = 1.5f;
     float m_gravityMultiplier = 1.0f;
 
