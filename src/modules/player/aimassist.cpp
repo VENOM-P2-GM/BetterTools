@@ -21,6 +21,8 @@ constexpr float kRadians = 0.017453292519943295f;
 constexpr float kDegrees = 57.29577951308232f;
 using ActorIsPlayerFn = bool (*)(void*);
 ActorIsPlayerFn actorIsPlayer = nullptr;
+using ApplyTurnDeltaFn = void (*)(void*, const Vec2&);
+ApplyTurnDeltaFn applyTurnDelta = nullptr;
 
 float wrapDegrees(float angle) {
     while (angle > 180.0f) angle -= 360.0f;
@@ -40,6 +42,8 @@ void AimAssistModule::onInit() {
     bettertools::sdk::NearbyActors::initialize();
     actorIsPlayer = reinterpret_cast<ActorIsPlayerFn>(
         bettertools::memory::resolve(bettertools::memory::SignatureId::ActorIsPlayer));
+    applyTurnDelta = reinterpret_cast<ApplyTurnDeltaFn>(
+        bettertools::memory::resolve(bettertools::memory::SignatureId::LocalPlayerApplyTurnDelta));
     bettertools::events::bus().subscribe<bettertools::events::LocalPlayerTickEvent>(
         [](auto& event) {
             auto* module = static_cast<AimAssistModule*>(
@@ -101,14 +105,15 @@ void AimAssistModule::onLocalPlayerTick(void* playerPtr) {
     const float dx = point.x - origin.x, dy = point.y - origin.y, dz = point.z - origin.z;
     const float desiredYaw = std::atan2(-dx, dz) * kDegrees;
     const float desiredPitch = -std::atan2(dy, std::sqrt(dx*dx + dz*dz)) * kDegrees;
-    auto* rotationComponent = player->rotationComponent();
-    if (!rotationComponent || reinterpret_cast<std::uintptr_t>(rotationComponent) < 0x1000) return;
-    // Update only the actor's existing rotation component, using shortest-path yaw
-    // interpolation so a target across the -180/180 boundary does not snap around.
-    auto& rotation = bettertools::sdk::field<Vec2>(rotationComponent, 0);
-    rotation.x = std::clamp(rotation.x + (desiredPitch - rotation.x) * safeSmoothness, -90.0f, 90.0f);
-    rotation.y += wrapDegrees(desiredYaw - rotation.y) * safeSmoothness;
-    rotation.y = wrapDegrees(rotation.y);
+    // Apply a turn delta through LocalPlayer's camera/input path rather than
+    // writing ActorRotationComponent directly (that rotates the avatar/body,
+    // but may leave the camera crosshair unchanged).
+    if (!applyTurnDelta) return;
+    const Vec2 delta{
+        std::clamp(wrapDegrees(desiredPitch - current.x) * safeSmoothness, -90.0f, 90.0f),
+        wrapDegrees(desiredYaw - current.y) * safeSmoothness
+    };
+    applyTurnDelta(playerPtr, delta);
 }
 
 void AimAssistModule::loadConfig(const nlohmann::json& j) {
