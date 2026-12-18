@@ -4,6 +4,8 @@
 #include "../ModuleRegistry.hpp"
 #include <bettertools/events/EventBus.hpp>
 #include <bettertools/events/LocalPlayerTickEvent.hpp>
+#include <bettertools/events/ClientInstanceUpdateEvent.hpp>
+#include <bettertools/sdk/client/ClientInstance.hpp>
 #include <bettertools/memory/Signatures.hpp>
 #include <bettertools/sdk/Memory.hpp>
 #include <bettertools/sdk/Offsets.hpp>
@@ -21,7 +23,7 @@ constexpr float kRadians = 0.017453292519943295f;
 constexpr float kDegrees = 57.29577951308232f;
 using ActorIsPlayerFn = bool (*)(void*);
 ActorIsPlayerFn actorIsPlayer = nullptr;
-using ApplyTurnDeltaFn = void (*)(void*, const Vec2&);
+using ApplyTurnDeltaFn = void (*)(void*, const Vec2*);
 ApplyTurnDeltaFn applyTurnDelta = nullptr;
 
 float wrapDegrees(float angle) {
@@ -50,9 +52,19 @@ void AimAssistModule::onInit() {
                 ModuleRegistry::get().find("bettertools.Aim Assist"));
             if (module && module->enabled) module->onLocalPlayerTick(event.player);
         });
+    bettertools::events::bus().subscribe<bettertools::events::ClientInstanceUpdateEvent>(
+        [](auto& event) {
+            auto* module = static_cast<AimAssistModule*>(
+                ModuleRegistry::get().find("bettertools.Aim Assist"));
+            if (!module || !module->enabled || !event.clientInstance) return;
+            auto* player = event.clientInstance->localPlayer();
+            if (player) module->onClientUpdate(player);
+        });
 }
 
 void AimAssistModule::onLocalPlayerTick(void* playerPtr) {
+    m_hasTarget = false;
+    m_trackedPlayer = playerPtr;
     if (!enabled || !playerPtr) return;
     auto* player = static_cast<Actor*>(playerPtr);
     const float safeRange = std::isfinite(range) ? std::clamp(range, 1.0f, 12.0f) : 4.5f;
@@ -105,15 +117,24 @@ void AimAssistModule::onLocalPlayerTick(void* playerPtr) {
     const float dx = point.x - origin.x, dy = point.y - origin.y, dz = point.z - origin.z;
     const float desiredYaw = std::atan2(-dx, dz) * kDegrees;
     const float desiredPitch = -std::atan2(dy, std::sqrt(dx*dx + dz*dz)) * kDegrees;
-    // Apply a turn delta through LocalPlayer's camera/input path rather than
-    // writing ActorRotationComponent directly (that rotates the avatar/body,
-    // but may leave the camera crosshair unchanged).
-    if (!applyTurnDelta) return;
-    const Vec2 delta{
-        std::clamp(wrapDegrees(desiredPitch - current.x) * safeSmoothness, -90.0f, 90.0f),
-        wrapDegrees(desiredYaw - current.y) * safeSmoothness
-    };
-    applyTurnDelta(playerPtr, delta);
+    m_desiredPitch = desiredPitch;
+    m_desiredYaw = desiredYaw;
+    m_hasTarget = true;
+}
+
+void AimAssistModule::onClientUpdate(void* playerPtr) {
+    if (!enabled || !m_hasTarget || !playerPtr || playerPtr != m_trackedPlayer || !applyTurnDelta) return;
+    const Vec2 current = static_cast<Actor*>(playerPtr)->rotation();
+    if (!std::isfinite(current.x) || !std::isfinite(current.y)) return;
+    const float safeSmoothness = std::isfinite(smoothness)
+        ? std::clamp(smoothness, 0.05f, 1.0f) : 0.25f;
+    const float pitchStep = std::clamp((m_desiredPitch - current.x) * safeSmoothness, -90.0f, 90.0f);
+    const float yawStep = wrapDegrees(m_desiredYaw - current.y) * safeSmoothness;
+    if (std::abs(pitchStep) < 0.01f && std::abs(yawStep) < 0.01f) return;
+    // Bedrock's applyTurnDelta expects an input-space pitch delta (opposite
+    // sign to ActorRotationComponent pitch) and yaw delta, as in AutoBow.
+    const Vec2 turnDelta{-pitchStep, yawStep};
+    applyTurnDelta(playerPtr, &turnDelta);
 }
 
 void AimAssistModule::loadConfig(const nlohmann::json& j) {
