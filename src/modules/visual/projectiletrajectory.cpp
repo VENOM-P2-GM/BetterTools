@@ -372,13 +372,19 @@ static TrajectoryResult simulate(const Vec3& eye, const Vec2& rot, ProjKind kind
     // Start position: either eye (crosshair) or hand/item position
     // For accuracy, throwables use eye (crosshair) directly - they spawn from eye in Bedrock
     Vec3 pos = eye;
-    bool useHand = g_ptp && g_ptp->m_trajectoryFromHand;
-    if (useHand) {
-        bool isThrowable = (kind == ProjKind::Snowball || kind == ProjKind::Egg || kind == ProjKind::EnderPearl ||
-                           kind == ProjKind::Potion || kind == ProjKind::ExpBottle || kind == ProjKind::WindCharge ||
-                           kind == ProjKind::IceBall);
-        // Toggle: accurate eye vs unified hand look
-        if (isThrowable && g_ptp->m_throwableFromEye) useHand = false;
+    bool isMuzzle = (kind == ProjKind::Bow || kind == ProjKind::Crossbow || kind == ProjKind::Trident ||
+                    kind == ProjKind::FishingRod || kind == ProjKind::Firework);
+    bool isThrowable = (kind == ProjKind::Snowball || kind == ProjKind::Egg || kind == ProjKind::EnderPearl ||
+                       kind == ProjKind::Potion || kind == ProjKind::ExpBottle || kind == ProjKind::WindCharge ||
+                       kind == ProjKind::IceBall);
+    bool useHand;
+    if (isMuzzle) {
+        useHand = true; // always from hand even if option off - as requested
+    } else if (isThrowable) {
+        // Toggle: true = accurate eye, false = unified hand like bow
+        useHand = g_ptp && g_ptp->m_trajectoryFromHand && !g_ptp->m_throwableFromEye;
+    } else {
+        useHand = g_ptp && g_ptp->m_trajectoryFromHand;
     }
     if (useHand) {
         // Estimate hand position from eye + forward/right/down offsets
