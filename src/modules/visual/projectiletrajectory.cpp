@@ -910,17 +910,17 @@ void ProjectileTrajectoryModule::loadConfig(const nlohmann::json& j) {
     if (j.contains("m_entityHighlightColor") && j["m_entityHighlightColor"].is_string())
         m_entityHighlightColor = parseHexColor(j["m_entityHighlightColor"].get<std::string>(), m_entityHighlightColor);
 
-    readFloat("m_bowPower", m_bowPower, 0.1f, 5.0f);
-    readFloat("m_crossbowPower", m_crossbowPower, 0.1f, 5.0f);
-    readFloat("m_tridentPower", m_tridentPower, 0.1f, 5.0f);
-    readFloat("m_throwPower", m_throwPower, 0.1f, 5.0f);
-    readFloat("m_enderPearlPower", m_enderPearlPower, 0.1f, 5.0f);
-    readFloat("m_potionPower", m_potionPower, 0.1f, 5.0f);
-    readFloat("m_expBottlePower", m_expBottlePower, 0.1f, 5.0f);
-    readFloat("m_fishingRodPower", m_fishingRodPower, 0.1f, 5.0f);
-    readFloat("m_windChargePower", m_windChargePower, 0.1f, 5.0f);
-    readFloat("m_fireworkPower", m_fireworkPower, 0.1f, 5.0f);
-    readFloat("m_iceBallPower", m_iceBallPower, 0.1f, 5.0f);
+    readFloat("m_bowPower", m_bowPower, 0.1f, 10.0f);
+    readFloat("m_crossbowPower", m_crossbowPower, 0.1f, 10.0f);
+    readFloat("m_tridentPower", m_tridentPower, 0.1f, 10.0f);
+    readFloat("m_throwPower", m_throwPower, 0.1f, 10.0f);
+    readFloat("m_enderPearlPower", m_enderPearlPower, 0.1f, 10.0f);
+    readFloat("m_potionPower", m_potionPower, 0.1f, 10.0f);
+    readFloat("m_expBottlePower", m_expBottlePower, 0.1f, 10.0f);
+    readFloat("m_fishingRodPower", m_fishingRodPower, 0.1f, 10.0f);
+    readFloat("m_windChargePower", m_windChargePower, 0.1f, 10.0f);
+    readFloat("m_fireworkPower", m_fireworkPower, 0.1f, 10.0f);
+    readFloat("m_iceBallPower", m_iceBallPower, 0.1f, 10.0f);
     readFloat("m_gravityMultiplier", m_gravityMultiplier, 0.1f, 3.0f);
     m_bowOnlyWhenDrawing = j.value("m_bowOnlyWhenDrawing", m_bowOnlyWhenDrawing);
 }
