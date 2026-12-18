@@ -66,9 +66,9 @@ public:
     float m_throwPower = 1.5f;        // snowball / egg / pearl
     float m_potionPower = 0.5f;
     float m_expBottlePower = 0.7f;
-    float m_fishingRodPower = 0.9f;
-    float m_windChargePower = 1.5f;
-    float m_fireworkPower = 1.6f;
+    float m_fishingRodPower = 1.1f;
+    float m_windChargePower = 1.9f;
+    float m_fireworkPower = 1.8f;
     float m_iceBallPower = 1.5f;
     float m_gravityMultiplier = 1.0f;
 

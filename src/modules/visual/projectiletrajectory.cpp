@@ -188,8 +188,8 @@ static ProjKind classifyItem(const std::string& rawId) {
     if (containsIgnoreCase(rawId, "experience_bottle") || containsIgnoreCase(rawId, "xp_bottle") || containsIgnoreCase(rawId, "exp_bottle")) return ProjKind::ExpBottle;
     if (containsIgnoreCase(rawId, "potion")) return ProjKind::Potion;
     if (containsIgnoreCase(rawId, "fishing_rod")) return ProjKind::FishingRod;
-    if (containsIgnoreCase(rawId, "wind_charge")) return ProjKind::WindCharge;
-    if (containsIgnoreCase(rawId, "firework")) return ProjKind::Firework;
+    if (containsIgnoreCase(rawId, "wind_charge") || containsIgnoreCase(rawId, "windcharge") || (containsIgnoreCase(rawId, "wind") && containsIgnoreCase(rawId, "charge"))) return ProjKind::WindCharge;
+    if (containsIgnoreCase(rawId, "firework") || containsIgnoreCase(rawId, "rocket") || containsIgnoreCase(rawId, "fire_charge")) return ProjKind::Firework;
     if (containsIgnoreCase(rawId, "ice_bomb") || containsIgnoreCase(rawId, "ice_ball")) return ProjKind::IceBall;
     return ProjKind::None;
 }
@@ -279,24 +279,24 @@ static Physics physicsForKind(ProjKind k) {
             p.posDragAccel = false;
             break;
         case ProjKind::FishingRod:
-            p.gravity = 0.035f * gravMult; // bobber slow fall
-            p.drag = 0.92f;
-            p.power = g_ptp ? g_ptp->m_fishingRodPower : 0.9f;
-            p.pitchOffset = -5.0f;
+            p.gravity = 0.03f * gravMult; // Bedrock bobber - tuned for accuracy
+            p.drag = 0.99f;
+            p.power = g_ptp ? g_ptp->m_fishingRodPower : 1.1f;
+            p.pitchOffset = -2.0f;
             p.posDragAccel = false;
             break;
         case ProjKind::WindCharge:
-            p.gravity = 0.02f * gravMult; // lighter, longer range
+            p.gravity = 0.03f * gravMult;
             p.drag = 0.99f;
-            p.power = g_ptp ? g_ptp->m_windChargePower : 1.5f;
+            p.power = g_ptp ? g_ptp->m_windChargePower : 1.9f;
             p.posDragAccel = false;
             p.pitchOffset = 0.0f;
             break;
         case ProjKind::Firework:
-            p.gravity = 0.02f * gravMult; // firework has low gravity, slight drag
-            p.drag = 0.985f;
-            p.power = g_ptp ? g_ptp->m_fireworkPower : 1.6f;
-            p.pitchOffset = -2.0f;
+            p.gravity = 0.015f * gravMult; // firework rises
+            p.drag = 0.99f;
+            p.power = g_ptp ? g_ptp->m_fireworkPower : 1.8f;
+            p.pitchOffset = -4.0f;
             p.posDragAccel = false;
             break;
         case ProjKind::IceBall:
@@ -372,17 +372,21 @@ static TrajectoryResult simulate(const Vec3& eye, const Vec2& rot, ProjKind kind
     // Start position: either eye (crosshair) or hand/item position
     // For accuracy, throwables use eye (crosshair) directly - they spawn from eye in Bedrock
     Vec3 pos = eye;
-    bool isMuzzle = (kind == ProjKind::Bow || kind == ProjKind::Crossbow || kind == ProjKind::Trident ||
-                    kind == ProjKind::FishingRod || kind == ProjKind::Firework);
+    bool isMuzzle = (kind == ProjKind::Bow || kind == ProjKind::Crossbow || kind == ProjKind::Trident);
     bool isThrowable = (kind == ProjKind::Snowball || kind == ProjKind::Egg || kind == ProjKind::EnderPearl ||
                        kind == ProjKind::Potion || kind == ProjKind::ExpBottle || kind == ProjKind::WindCharge ||
                        kind == ProjKind::IceBall);
+    bool isSpecial = (kind == ProjKind::FishingRod || kind == ProjKind::Firework);
     bool useHand;
     if (isMuzzle) {
-        useHand = g_ptp && g_ptp->m_muzzleFromHand; // toggle hand vs eye for muzzle kinds
+        useHand = g_ptp && g_ptp->m_muzzleFromHand;
     } else if (isThrowable) {
-        // Toggle: true = accurate eye, false = unified hand like bow
         useHand = g_ptp && g_ptp->m_trajectoryFromHand && !g_ptp->m_throwableFromEye;
+    } else if (isSpecial) {
+        // FishingRod/Firework: use eye for accuracy, toggle via throwable eye switch
+        useHand = g_ptp && g_ptp->m_trajectoryFromHand && !g_ptp->m_throwableFromEye;
+        // if m_muzzleFromHand false -> also force eye for specials
+        if (g_ptp && !g_ptp->m_muzzleFromHand) useHand = false;
     } else {
         useHand = g_ptp && g_ptp->m_trajectoryFromHand;
     }
