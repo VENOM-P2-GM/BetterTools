@@ -10,6 +10,7 @@
 #include "visual/wings.hpp"
 #include "visual/jumpcircle.hpp"
 #include "visual/damagecircle.hpp"
+#include "player/aimassist.hpp"
 
 ModuleRegistry& ModuleRegistry::get() {
     static ModuleRegistry registry;
@@ -69,4 +70,5 @@ void registerAllModules() {
     registry.emplace<WingsModule>();
     registry.emplace<JumpCircleModule>();
     registry.emplace<DamageCircleModule>();
+    registry.emplace<AimAssistModule>();
 }

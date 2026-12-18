@@ -210,6 +210,9 @@ void registerModulesWithLauncher() {
                            kLower.find("posx") != std::string::npos ||
                            kLower.find("posy") != std::string::npos) {
                     maxVal = 2000.0f;
+                } else if (std::string_view(mod->name) == "Aim Assist" && kLower == "range") {
+                    minVal = 1.0f;
+                    maxVal = 12.0f;
                 } else if (kLower.find("range") != std::string::npos) {
                     maxVal = 180.0f;
                 } else if (kLower.find("fov") != std::string::npos) {
