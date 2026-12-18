@@ -569,7 +569,8 @@ static void renderWorldOverlay(void* levelRenderer, void* screenContext) {
     if (!client || client->levelRenderer() != levelRenderer) return;
     void* localPlayer = s_getLocalPlayer(client);
     if (!localPlayer || reinterpret_cast<std::uintptr_t>(localPlayer) < 0x1000) return;
-    if (g_ptp && g_ptp->m_singlePlayerOnly) {
+    // Single player only - no toggle
+    {
         bool hasOtherPlayers = false;
         try {
             bettertools::sdk::NearbyActors check{static_cast<bettertools::sdk::Actor*>(localPlayer), Vec3{80,80,80}, 1};
@@ -913,7 +914,6 @@ void ProjectileTrajectoryModule::loadConfig(const nlohmann::json& j) {
     readFloat("m_iceBallPower", m_iceBallPower, 0.1f, 10.0f);
     readFloat("m_gravityMultiplier", m_gravityMultiplier, 0.1f, 3.0f);
     m_bowOnlyWhenDrawing = j.value("m_bowOnlyWhenDrawing", m_bowOnlyWhenDrawing);
-    m_singlePlayerOnly = j.value("m_singlePlayerOnly", m_singlePlayerOnly);
 }
 
 void ProjectileTrajectoryModule::saveConfig(nlohmann::json& j) {
@@ -967,5 +967,4 @@ void ProjectileTrajectoryModule::saveConfig(nlohmann::json& j) {
     j["m_iceBallPower"] = m_iceBallPower;
     j["m_gravityMultiplier"] = m_gravityMultiplier;
     j["m_bowOnlyWhenDrawing"] = m_bowOnlyWhenDrawing;
-    j["m_singlePlayerOnly"] = m_singlePlayerOnly;
 }
