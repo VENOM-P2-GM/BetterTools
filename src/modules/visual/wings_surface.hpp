@@ -73,8 +73,8 @@ inline WingPose makeWingPose(float shoulderDeg, float upperDeg, float tipDeg,
 // of from an interpolated normal) keeps a curved sheet from turning into a
 // front/back patchwork.
 inline bool cameraSeesBackSide(const Vec3& cam, const Vec3& bodyCenter, const Vec3& right,
-                               const Vec3& forward) {
-    const Vec3 backDir = modelDirToWorld({0.0f, 0.0f, 1.0f}, right, forward);
+                               const Vec3& forward, float bodyPitchRad = 0.0f) {
+    const Vec3 backDir = modelDirToWorld({0.0f, 0.0f, 1.0f}, right, forward, bodyPitchRad);
     return dot(backDir, cam - bodyCenter) > 0.0f;
 }
 

@@ -43,7 +43,7 @@ BetterTools ships 11 modules, all configurable at runtime with persistent settin
 
 **Damage Circle** and **Jump Circle** draw animated rings around the local player — on taking damage and on jumping — with configurable colors, thickness, and opacity.
 
-**Wings** renders a wing model on the player's back with several designs (Angel, Demon, Dragon, Fairy, and more), color controls, and flap speed.
+**Wings** renders a wing model on the player's back with several designs (Angel, Demon, Dragon, Fairy, and more), color controls, and flap speed. Its overlay follows the actor's interpolated body pitch and adjusts the back attachment to posture-dependent bounds.
 
 **ArmorHUD** and **Inventory HUD** show equipment and inventory on screen with sizing, spacing, and color options; the Inventory HUD includes a shulker box preview.
 

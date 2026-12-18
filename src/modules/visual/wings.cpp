@@ -143,13 +143,13 @@ static bool s_hasPlayer = false;
 // smoothly moving body while walking - and especially while jumping, where the
 // box moves a whole fraction of a block every single tick.
 //
-// New samples are detected on the render thread by watching the live AABB
-// centre, exactly like Hitbox does (hitbox_interp.hpp): a changed box is a new
-// tick sample and restarts the partial-tick phase. Driving the phase from the
-// box itself instead of from LocalPlayerTick's wall clock keeps the wings on
-// lerp(prev, cur, alpha) even when the tick callback fires off-cadence, and
-// makes a teleport / recycled pointer snap to the new box rather than dragging
-// the wings across the world. A jump is simply a faster series of samples.
+// New position samples are detected on the render thread by watching the live
+// AABB centre, exactly like Hitbox does (hitbox_interp.hpp). Bounds and body
+// rotation changes are sampled too, even when the player turns or changes pose
+// without translating. Driving the phase from the observed transform instead
+// of LocalPlayerTick's wall clock keeps the overlay aligned with the rendered
+// actor and makes a teleport / recycled pointer snap instead of dragging the
+// wings across the world.
 struct AnchorHistory {
     hitbox::Track track{};
     AABB prevBox{};
@@ -355,15 +355,16 @@ static void writePolygon(WingSink& sink, const wings::ClipVertex* v, int count) 
 static void resolveWing(const wings::WingQuad* quads, int count, const BodyBox& body,
                         const wings::Vec3& feet, const wings::Vec3& right,
                         const wings::Vec3& forward, const wings::Vec3& cam, bool seeBack,
-                        WingSink& sink) {
+                        float bodyPitchRad, float bodyYOffset, WingSink& sink) {
     for (int i = 0; i < count; ++i) {
         const wings::WingQuad& q = quads[i];
 
         wings::ClipVertex corner[4];
         wings::Vec3 center{0.0f, 0.0f, 0.0f};
         for (int k = 0; k < 4; ++k) {
-            const wings::Vec3 p =
-                wings::modelPointToWorld(q.p[k].x, q.p[k].y, q.p[k].z, feet, right, forward);
+            const wings::Vec3 p = wings::modelPointToWorld(
+                q.p[k].x, q.p[k].y, q.p[k].z, feet, right, forward,
+                bodyPitchRad, bodyYOffset);
             corner[k].p = p;
             center = center + p;
         }
@@ -374,7 +375,7 @@ static void resolveWing(const wings::WingQuad* quads, int count, const BodyBox& 
         // position - negating it would treat a world point as camera-relative
         // and point the light at the world origin.
         const wings::Vec3 toCamera = wings::toCameraVector(cam, center);
-        const wings::Vec3 normal = wings::modelDirToWorld(q.n, right, forward);
+        const wings::Vec3 normal = wings::modelDirToWorld(q.n, right, forward, bodyPitchRad);
         const wings::Vec3 litNormal = seeBack ? normal : normal * -1.0f;
 
         float brightness = wings::faceBrightness(litNormal, toCamera, wings::kDefaultLight) *
@@ -444,11 +445,12 @@ static void renderWingsOverlay(void* levelRenderer, void* screenContext) {
 
     if (!hasPlayer) return;
 
-    // --- Render-thread anchor: detect new tick samples from the live AABB and
-    // draw the wings at lerp(prevSample, curSample, alpha), the same position
-    // the game draws the player mesh at. Reading the raw live AABB alone makes
-    // them snap at 20 Hz (the walking / jumping jitter); interpolating against
-    // the previous sample removes it at any frame rate.
+    // --- Render-thread anchor: interpolate the live body transform. Position
+    // samples are detected from the AABB centre; bounds and body-rotation
+    // changes are also samples, so standing turns and pose changes (not just
+    // walking) reach the overlay instead of leaving it at a stale tick pose.
+    // Interpolating accepted samples removes the 20 Hz snap without following
+    // the camera's independent orbit rotation.
     bool usedLiveAnchor = false;
     if (playerPtr && (std::uintptr_t)playerPtr >= 0x1000) {
         const AABB liveAABB = getActorAABB(playerPtr);
@@ -489,12 +491,32 @@ static void renderWingsOverlay(void* levelRenderer, void* screenContext) {
                 (liveAABB.min.x + liveAABB.max.x) * 0.5f,
                 (liveAABB.min.y + liveAABB.max.y) * 0.5f,
                 (liveAABB.min.z + liveAABB.max.z) * 0.5f};
-            if (hitbox::pushSample(s_anchor.track, center, elapsed)) {
-                // A changed box is a new tick sample: the previous sample
-                // becomes the interpolation origin and the phase restarts.
-                s_anchor.prevBox = s_anchor.curBox;
-                s_anchor.prevRot = s_anchor.curRot;
-                s_anchor.hasBoxes = s_anchor.track.hasPrev;
+            const bool centerChanged = hitbox::pushSample(s_anchor.track, center, elapsed);
+            constexpr float kBoundsEpsilon = 0.001f;
+            const auto scalarChanged = [=](float a, float b) {
+                return std::fabs(a - b) > kBoundsEpsilon;
+            };
+            const bool boundsChanged =
+                scalarChanged(liveAABB.min.x, s_anchor.curBox.min.x) ||
+                scalarChanged(liveAABB.min.y, s_anchor.curBox.min.y) ||
+                scalarChanged(liveAABB.min.z, s_anchor.curBox.min.z) ||
+                scalarChanged(liveAABB.max.x, s_anchor.curBox.max.x) ||
+                scalarChanged(liveAABB.max.y, s_anchor.curBox.max.y) ||
+                scalarChanged(liveAABB.max.z, s_anchor.curBox.max.z);
+            const auto angleChanged = [](float a, float b) {
+                return std::fabs(lerpAngleDeg(a, b, 1.0f) - a) > 0.05f;
+            };
+            const bool rotationChanged = angleChanged(liveRot.x, s_anchor.curRot.x) ||
+                                         angleChanged(liveRot.y, s_anchor.curRot.y);
+            const bool poseChanged = boundsChanged || rotationChanged;
+            if (centerChanged || poseChanged) {
+                // A moved centre uses Hitbox's teleport guard. A stationary
+                // pose change (turn, crouch or swim) still advances the same
+                // interpolation window, rather than waiting for the next step.
+                const bool hadPrevious = s_anchor.hasSampleTime;
+                s_anchor.prevBox = hadPrevious ? s_anchor.curBox : liveAABB;
+                s_anchor.prevRot = hadPrevious ? s_anchor.curRot : liveRot;
+                s_anchor.hasBoxes = centerChanged ? s_anchor.track.hasPrev : hadPrevious;
                 s_anchor.curBox = liveAABB;
                 s_anchor.curRot = liveRot;
                 s_anchor.sampleTime = now;
@@ -547,6 +569,14 @@ static void renderWingsOverlay(void* levelRenderer, void* screenContext) {
         aabb.max.x > aabb.min.x && aabb.max.y > aabb.min.y && aabb.max.z > aabb.min.z &&
         std::isfinite(rot.x) && std::isfinite(rot.y);
     if (!curValid) return;
+
+    // Follow the actor's interpolated body pitch, not the camera pitch. Bedrock
+    // reports positive actor pitch as looking down; in model space +z points
+    // out of the back, so the local torso transform uses the opposite sign.
+    constexpr float kMaxBodyPitchDegrees = 90.0f;
+    const float bodyPitchDegrees = std::clamp(rot.x, -kMaxBodyPitchDegrees, kMaxBodyPitchDegrees);
+    const float bodyPitchRad = -bodyPitchDegrees * wings::kDegToRad;
+    const float bodyYOffset = wings::bodyAttachmentYOffset(aabb.max.y - aabb.min.y);
 
     // --- Interpolated bone angles for smooth flap between ticks ---
     if (g_wings) {
@@ -607,10 +637,10 @@ static void renderWingsOverlay(void* levelRenderer, void* screenContext) {
 
     // Player yaw -> right/forward vectors
     constexpr float kPi = 3.14159265358979323846f;
-    // This is deliberately the actor's body yaw, never the camera yRot/yaw.
-    // The AABB center is the model origin and the root pivot (0, 24, 0) is
-    // the chest/back pivot, so both translation and rotation share one body
-    // transform.
+    // These are deliberately the actor's body rotations, never camera
+    // yRot/pitch. The interpolated AABB bottom-center is the world origin for
+    // the Bedrock model-space points; modelPointToWorld applies yaw, torso
+    // pitch and the pose-dependent height offset around the wing-root pivot.
     const float bodyYaw = rot.y;
     float yawRad = bodyYaw * kPi / 180.0f;
     float cosYaw = std::cos(yawRad);
@@ -630,7 +660,8 @@ static void renderWingsOverlay(void* levelRenderer, void* screenContext) {
     const wings::Vec3 rightVec{rightX, 0.0f, rightZ};
     const wings::Vec3 forwardVec{fwdX, 0.0f, fwdZ};
     const wings::Vec3 cam{camX, camY, camZ};
-    const wings::Vec3 bodyCenter{feetX, feetY + 1.25f, feetZ};
+    const wings::Vec3 bodyCenter = wings::modelPointToWorld(
+        0.0f, 20.0f, 0.0f, feet, rightVec, forwardVec, bodyPitchRad, bodyYOffset);
 
     // Body occlusion: the wings sit on the back, so from the front the player's
     // own collision box has to hide them. This is done here instead of trusting
@@ -649,21 +680,23 @@ static void renderWingsOverlay(void* levelRenderer, void* screenContext) {
     // Cut the body out of the wings when the camera is on the front side. From
     // behind (and at side-on) the wings are between the camera and the body, so
     // nothing is hidden and they are submitted untouched.
-    if (body.valid && wings::cameraBackness(cam, bodyCenter, forwardVec) < 0.0f) {
+    if (body.valid && wings::cameraBackness(cam, bodyCenter, rightVec, forwardVec, bodyPitchRad) < 0.0f) {
         body.clip = true;
         body.apex = cam;
         body.cone = wings::buildShadowCone(cam, body.min, body.max);
     }
 
-    const bool seeBack = wings::cameraSeesBackSide(cam, bodyCenter, rightVec, forwardVec);
+    const bool seeBack = wings::cameraSeesBackSide(cam, bodyCenter, rightVec, forwardVec, bodyPitchRad);
 
     // Pass 1: count the exact vertices the visible geometry needs. Bedrock's
     // tessellator requires the count up front, and after clipping the number of
     // vertices is no longer a function of the quad count.
     WingSink counter;
     counter.cam = cam;
-    resolveWing(s_rightQuads, rightCount, body, feet, rightVec, forwardVec, cam, seeBack, counter);
-    resolveWing(s_leftQuads, leftCount, body, feet, rightVec, forwardVec, cam, seeBack, counter);
+    resolveWing(s_rightQuads, rightCount, body, feet, rightVec, forwardVec, cam, seeBack,
+                bodyPitchRad, bodyYOffset, counter);
+    resolveWing(s_leftQuads, leftCount, body, feet, rightVec, forwardVec, cam, seeBack,
+                bodyPitchRad, bodyYOffset, counter);
     if (counter.vertices <= 0) {
         // Everything is behind the body: nothing to draw. The colour holder was
         // not modified yet, so returning here cannot leave the screen white.
@@ -677,8 +710,10 @@ static void renderWingsOverlay(void* levelRenderer, void* screenContext) {
     WingSink emitter;
     emitter.tess = tess;
     emitter.cam = cam;
-    resolveWing(s_rightQuads, rightCount, body, feet, rightVec, forwardVec, cam, seeBack, emitter);
-    resolveWing(s_leftQuads, leftCount, body, feet, rightVec, forwardVec, cam, seeBack, emitter);
+    resolveWing(s_rightQuads, rightCount, body, feet, rightVec, forwardVec, cam, seeBack,
+                bodyPitchRad, bodyYOffset, emitter);
+    resolveWing(s_leftQuads, leftCount, body, feet, rightVec, forwardVec, cam, seeBack,
+                bodyPitchRad, bodyYOffset, emitter);
 
     s_renderMesh(screenContext, tess, matFill, pad);
 }

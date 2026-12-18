@@ -158,25 +158,63 @@ inline Vec3 toCameraVector(const Vec3& camPos, const Vec3& surfaceCenter) {
 // Model -> world
 // ---------------------------------------------------------------------------
 
-// Maps a model-space direction into the world using the player's yaw basis
-// (model +x is the player's left, model +z is their back).
-inline Vec3 modelDirToWorld(const Vec3& d, const Vec3& right, const Vec3& forward) {
+// Body-space pivot used by the articulated wing root (model pixels). The
+// actor's pitch rotates the whole wing attachment around the upper torso,
+// rather than around the player's feet.
+constexpr float kBodyPosePivotY = 21.0f;
+
+// Rotate a model-space point around the player's torso pitch axis. In Bedrock
+// model space +y is up and +z points out of the player's back.
+inline Vec3 applyBodyPitch(const Vec3& p, float pitchRad) {
+    const float c = std::cos(pitchRad);
+    const float s = std::sin(pitchRad);
+    const float y = p.y - kBodyPosePivotY;
+    const float z = p.z;
+    return {p.x, kBodyPosePivotY + y * c - z * s, y * s + z * c};
+}
+
+inline Vec3 applyBodyPitchToDirection(const Vec3& d, float pitchRad) {
+    const float c = std::cos(pitchRad);
+    const float s = std::sin(pitchRad);
+    return {d.x, d.y * c - d.z * s, d.y * s + d.z * c};
+}
+
+// Keep the shoulder pivot at the same relative fraction of the player's
+// collision height. Standing height (1.8 blocks) preserves the existing
+// placement; compact crouch/swim bounds lower the attachment smoothly because
+// the AABB is already interpolated on the render thread.
+inline float bodyAttachmentYOffset(float actorHeight) {
+    constexpr float kStandingHeight = 1.8f;
+    constexpr float kMinimumHeight = 0.6f;
+    if (!std::isfinite(actorHeight) || !(actorHeight > 0.0f)) return 0.0f;
+    const float height = clampf(actorHeight, kMinimumHeight, kStandingHeight);
+    return (height / kStandingHeight - 1.0f) * kBodyPosePivotY * kPxToBlocks;
+}
+
+// Maps a model-space direction into the world using the player's body pitch
+// and yaw basis (model +x is the player's left, model +z is their back).
+inline Vec3 modelDirToWorld(const Vec3& d, const Vec3& right, const Vec3& forward,
+                            float bodyPitchRad = 0.0f) {
+    const Vec3 posed = applyBodyPitchToDirection(d, bodyPitchRad);
     return {
-        right.x * -d.x - forward.x * d.z,
-        d.y,
-        right.z * -d.x - forward.z * d.z,
+        right.x * -posed.x - forward.x * posed.z,
+        posed.y,
+        right.z * -posed.x - forward.z * posed.z,
     };
 }
 
 // Maps a model-space point into camera-relative world space, matching the
-// mapping the overlay uses for its vertices.
+// mapping the overlay uses for its vertices. The optional pose arguments keep
+// the old standing/level transform as the exact default.
 inline Vec3 modelPointToWorld(float px, float py, float pz, const Vec3& origin,
-                              const Vec3& right, const Vec3& forward) {
-    const float along = px * kPxToBlocks;
-    const float back = pz * kPxToBlocks;
+                              const Vec3& right, const Vec3& forward,
+                              float bodyPitchRad = 0.0f, float verticalOffset = 0.0f) {
+    const Vec3 posed = applyBodyPitch({px, py, pz}, bodyPitchRad);
+    const float along = posed.x * kPxToBlocks;
+    const float back = posed.z * kPxToBlocks;
     return {
         origin.x + right.x * -along - forward.x * back,
-        origin.y + py * kPxToBlocks,
+        origin.y + posed.y * kPxToBlocks + verticalOffset,
         origin.z + right.z * -along - forward.z * back,
     };
 }
@@ -246,6 +284,17 @@ inline float cameraBackness(const Vec3& cam, const Vec3& bodyCenter, const Vec3&
     const float len = length(toCam);
     if (!(len > 1e-6f)) return 0.0f;
     const Vec3 back = forward * -1.0f;
+    return dot(back, toCam * (1.0f / len));
+}
+
+// Pose-aware counterpart: the actor's body pitch changes which side of the
+// back-mounted wings faces the camera (notably while swimming or gliding).
+inline float cameraBackness(const Vec3& cam, const Vec3& bodyCenter, const Vec3& right,
+                            const Vec3& forward, float bodyPitchRad) {
+    const Vec3 toCam = cam - bodyCenter;
+    const float len = length(toCam);
+    if (!(len > 1e-6f)) return 0.0f;
+    const Vec3 back = modelDirToWorld({0.0f, 0.0f, 1.0f}, right, forward, bodyPitchRad);
     return dot(back, toCam * (1.0f / len));
 }
 

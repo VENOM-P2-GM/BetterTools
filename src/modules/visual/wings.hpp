@@ -17,7 +17,10 @@
 //
 // This version draws the wings as a world-space overlay attached to the local
 // player via a RenderLevel hook + tessellator, instead of touching the skin at
-// all. Each wing is one continuous membrane: an articulated arm (shoulder,
+// all. The attachment follows the interpolated actor body pitch and adjusts its
+// vertical mount to the interpolated AABB height (so crouch/swim-sized bounds
+// move the wings with the torso); it remains a separate mesh, not a player bone.
+// Each wing is one continuous membrane: an articulated arm (shoulder,
 // elbow, wrist) bent into a smooth Catmull-Rom leading edge, with a cambered
 // sail hanging off it. The sail's trailing edge is swept inboard and carved
 // into concave finger scallops, with struts along the fingers, a spar + claw
