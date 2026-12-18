@@ -63,7 +63,8 @@ public:
     float m_bowPower = 3.0f;          // fully charged bow
     float m_crossbowPower = 3.15f;
     float m_tridentPower = 3.0f;
-    float m_throwPower = 1.5f;        // snowball / egg / pearl
+    float m_throwPower = 1.5f;        // snowball / egg
+    float m_enderPearlPower = 1.65f;  // pearl goes slightly further
     float m_potionPower = 0.5f;
     float m_expBottlePower = 0.7f;
     float m_fishingRodPower = 1.1f;

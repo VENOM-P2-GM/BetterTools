@@ -257,10 +257,16 @@ static Physics physicsForKind(ProjKind k) {
             break;
         case ProjKind::Snowball:
         case ProjKind::Egg:
-        case ProjKind::EnderPearl:
             p.gravity = 0.03f * gravMult;
             p.drag = 0.99f;
             p.power = g_ptp ? g_ptp->m_throwPower : 1.5f;
+            p.posDragAccel = false;
+            p.pitchOffset = 0.0f;
+            break;
+        case ProjKind::EnderPearl:
+            p.gravity = 0.03f * gravMult;
+            p.drag = 0.99f;
+            p.power = g_ptp ? g_ptp->m_enderPearlPower : 1.65f;
             p.posDragAccel = false;
             p.pitchOffset = 0.0f;
             break;
@@ -908,6 +914,7 @@ void ProjectileTrajectoryModule::loadConfig(const nlohmann::json& j) {
     readFloat("m_crossbowPower", m_crossbowPower, 0.1f, 5.0f);
     readFloat("m_tridentPower", m_tridentPower, 0.1f, 5.0f);
     readFloat("m_throwPower", m_throwPower, 0.1f, 5.0f);
+    readFloat("m_enderPearlPower", m_enderPearlPower, 0.1f, 5.0f);
     readFloat("m_potionPower", m_potionPower, 0.1f, 5.0f);
     readFloat("m_expBottlePower", m_expBottlePower, 0.1f, 5.0f);
     readFloat("m_fishingRodPower", m_fishingRodPower, 0.1f, 5.0f);
@@ -964,6 +971,7 @@ void ProjectileTrajectoryModule::saveConfig(nlohmann::json& j) {
     j["m_crossbowPower"] = m_crossbowPower;
     j["m_tridentPower"] = m_tridentPower;
     j["m_throwPower"] = m_throwPower;
+    j["m_enderPearlPower"] = m_enderPearlPower;
     j["m_potionPower"] = m_potionPower;
     j["m_expBottlePower"] = m_expBottlePower;
     j["m_fishingRodPower"] = m_fishingRodPower;
