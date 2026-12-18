@@ -71,4 +71,5 @@ public:
 
     // Bow drawing - true = only when drawing, false = always show (default false until reliable mobile detection via isUsingItem offset is found)
     bool m_bowOnlyWhenDrawing = false;
+    bool m_singlePlayerOnly = false;
 };
