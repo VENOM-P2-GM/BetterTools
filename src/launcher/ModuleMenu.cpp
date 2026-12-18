@@ -222,6 +222,8 @@ void registerModulesWithLauncher() {
                     maxVal = 1.0f;
                 } else if (kLower.find("thick") != std::string::npos) {
                     maxVal = 20.0f;
+                } else if (kLower.find("power") != std::string::npos) {
+                    maxVal = 10.0f;
                 }
 
                 entry.min_value = std::to_string(minVal);
