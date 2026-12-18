@@ -374,11 +374,11 @@ static TrajectoryResult simulate(const Vec3& eye, const Vec2& rot, ProjKind kind
     Vec3 pos = eye;
     bool useHand = g_ptp && g_ptp->m_trajectoryFromHand;
     if (useHand) {
-        // Throwables are more accurate from eye; keep hand offset only for bows/projectiles with muzzle
         bool isThrowable = (kind == ProjKind::Snowball || kind == ProjKind::Egg || kind == ProjKind::EnderPearl ||
                            kind == ProjKind::Potion || kind == ProjKind::ExpBottle || kind == ProjKind::WindCharge ||
                            kind == ProjKind::IceBall);
-        if (isThrowable) useHand = false;
+        // Toggle: accurate eye vs unified hand look
+        if (isThrowable && g_ptp->m_throwableFromEye) useHand = false;
     }
     if (useHand) {
         // Estimate hand position from eye + forward/right/down offsets
@@ -870,6 +870,7 @@ void ProjectileTrajectoryModule::loadConfig(const nlohmann::json& j) {
     readFloat("m_handForward", m_handForward, -1.0f, 2.0f);
     readFloat("m_handRight", m_handRight, -1.0f, 2.0f);
     readFloat("m_handDown", m_handDown, -1.0f, 2.0f);
+    m_throwableFromEye = j.value("m_throwableFromEye", m_throwableFromEye);
     m_trajectoryFade = j.value("m_trajectoryFade", m_trajectoryFade);
     readFloat("m_trajectoryFadePower", m_trajectoryFadePower, 0.0f, 1.0f);
     if (j.contains("m_trajectoryMaxSteps") && j["m_trajectoryMaxSteps"].is_number()) {
@@ -933,6 +934,7 @@ void ProjectileTrajectoryModule::saveConfig(nlohmann::json& j) {
     j["m_handForward"] = m_handForward;
     j["m_handRight"] = m_handRight;
     j["m_handDown"] = m_handDown;
+    j["m_throwableFromEye"] = m_throwableFromEye;
     j["m_trajectoryFade"] = m_trajectoryFade;
     j["m_trajectoryFadePower"] = m_trajectoryFadePower;
 
