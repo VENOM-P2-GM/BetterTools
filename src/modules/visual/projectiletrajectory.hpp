@@ -43,6 +43,7 @@ public:
     float m_handRight = 0.18f;
     float m_handDown = 0.20f;
     bool m_throwableFromEye = true; // true = accurate crosshair (eye), false = unified from hand like bow 0.42/0.16
+    bool m_muzzleFromHand = true; // true = Bow/Crossbow/Trident/FishingRod/Firework from hand, false = from eye/crosshair
     bool m_trajectoryFade = true;
     float m_trajectoryFadePower = 0.45f;
 

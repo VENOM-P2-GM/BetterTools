@@ -379,7 +379,7 @@ static TrajectoryResult simulate(const Vec3& eye, const Vec2& rot, ProjKind kind
                        kind == ProjKind::IceBall);
     bool useHand;
     if (isMuzzle) {
-        useHand = true; // always from hand even if option off - as requested
+        useHand = g_ptp && g_ptp->m_muzzleFromHand; // toggle hand vs eye for muzzle kinds
     } else if (isThrowable) {
         // Toggle: true = accurate eye, false = unified hand like bow
         useHand = g_ptp && g_ptp->m_trajectoryFromHand && !g_ptp->m_throwableFromEye;
@@ -877,6 +877,7 @@ void ProjectileTrajectoryModule::loadConfig(const nlohmann::json& j) {
     readFloat("m_handRight", m_handRight, -1.0f, 2.0f);
     readFloat("m_handDown", m_handDown, -1.0f, 2.0f);
     m_throwableFromEye = j.value("m_throwableFromEye", m_throwableFromEye);
+    m_muzzleFromHand = j.value("m_muzzleFromHand", m_muzzleFromHand);
     m_trajectoryFade = j.value("m_trajectoryFade", m_trajectoryFade);
     readFloat("m_trajectoryFadePower", m_trajectoryFadePower, 0.0f, 1.0f);
     if (j.contains("m_trajectoryMaxSteps") && j["m_trajectoryMaxSteps"].is_number()) {
@@ -941,6 +942,7 @@ void ProjectileTrajectoryModule::saveConfig(nlohmann::json& j) {
     j["m_handRight"] = m_handRight;
     j["m_handDown"] = m_handDown;
     j["m_throwableFromEye"] = m_throwableFromEye;
+    j["m_muzzleFromHand"] = m_muzzleFromHand;
     j["m_trajectoryFade"] = m_trajectoryFade;
     j["m_trajectoryFadePower"] = m_trajectoryFadePower;
 
