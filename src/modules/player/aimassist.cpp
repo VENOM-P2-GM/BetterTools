@@ -64,9 +64,13 @@ void AimAssistModule::onLocalPlayerTick(void* playerPtr) {
     bettertools::sdk::NearbyActors actors(player, {safeRange, safeRange, safeRange}, 1);
     for (const auto& entry : actors.entries()) {
         Actor* candidate = entry.actor;
-        if (!candidate || candidate == player || !candidate->hasCategory(2)) continue;
+        if (!candidate || candidate == player) continue;
+        // Player and mob are separate actor categories in Bedrock. Do not
+        // require the mob bit before checking ActorIsPlayer, or player targets
+        // are discarded before the player toggle can be applied.
         const bool isPlayer = actorIsPlayer && actorIsPlayer(candidate);
-        if ((isPlayer && !targetPlayers) || (!isPlayer && !targetMobs)) continue;
+        const bool isMob = candidate->hasCategory(2);
+        if ((!isPlayer && !isMob) || (isPlayer && !targetPlayers) || (isMob && !isPlayer && !targetMobs)) continue;
         const Vec3 position = candidate->position();
         const auto box = candidate->bounds();
         const float tx = std::clamp(origin.x, box.min.x, box.max.x);
