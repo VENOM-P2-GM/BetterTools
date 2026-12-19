@@ -1,13 +1,17 @@
 #pragma once
 
 #include "../Module.hpp"
+#include <bettertools/sdk/Types.hpp>
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 
 class AimAssistModule final : public Module {
 public:
     AimAssistModule();
     void onInit() override;
+    void onEnable() override;
+    void onDisable() override;
     void loadConfig(const nlohmann::json& j) override;
     void saveConfig(nlohmann::json& j) override;
     void onLocalPlayerTick(void* player);
@@ -23,6 +27,9 @@ public:
     bool horizontalAim = true;
     bool verticalAim = true;
     bool weaponOnly = false;
+    bool autoAttack = false;
+    int minCps = 8;
+    int maxCps = 12;
     int targetMode = 2; // Players, Mobs, Both.
     int aimPoint = 2; // Head, Chest, Center, Nearest Point.
     int targetSelection = 1; // Closest, Crosshair, Priority (health mode requires a verified health accessor).
@@ -33,4 +40,7 @@ private:
     float m_desiredYaw = 0.0f;
     bool m_hasTarget = false;
     void* m_previousTarget = nullptr;
+    void* m_targetToAttack = nullptr;
+    bettertools::sdk::Vec3 m_targetPoint{};
+    std::chrono::steady_clock::time_point m_nextAttack{};
 };

@@ -19,6 +19,7 @@
 #include <limits>
 #include <initializer_list>
 #include <string>
+#include <random>
 
 namespace {
 using bettertools::sdk::Actor;
@@ -28,6 +29,8 @@ constexpr float kDegrees = 57.29577951308232f;
 using ActorIsPlayerFn = bool (*)(void*);
 ActorIsPlayerFn actorIsPlayer = nullptr;
 using ApplyTurnDeltaFn = void (*)(void*, const Vec2*);
+using GameModeAttackFn = bool (*)(void*, void*, bool, const void*);
+GameModeAttackFn gameModeAttack = nullptr;
 using IsSolidBlockingBlockFn = bool (*)(void*, const bettertools::sdk::BlockPos&);
 ApplyTurnDeltaFn applyTurnDelta = nullptr;
 IsSolidBlockingBlockFn isSolidBlockingBlock = nullptr;
@@ -76,6 +79,11 @@ int parseRadio(const nlohmann::json& j, const char* key, int fallback, int maxIn
     } catch (...) {}
     return fallback;
 }
+std::mt19937& attackRng() {
+    static std::mt19937 engine(std::random_device{}());
+    return engine;
+}
+
 std::string radioValue(int index, std::initializer_list<const char*> labels) {
     std::string value = std::to_string(index);
     for (const char* label : labels) { value += ','; value += label; }
@@ -92,6 +100,8 @@ void AimAssistModule::onInit() {
         bettertools::memory::resolve(bettertools::memory::SignatureId::ActorIsPlayer));
     applyTurnDelta = reinterpret_cast<ApplyTurnDeltaFn>(
         bettertools::memory::resolve(bettertools::memory::SignatureId::LocalPlayerApplyTurnDelta));
+    gameModeAttack = reinterpret_cast<GameModeAttackFn>(
+        bettertools::memory::resolve(bettertools::memory::SignatureId::GameModeAttackInternal));
     isSolidBlockingBlock = reinterpret_cast<IsSolidBlockingBlockFn>(
         bettertools::memory::resolve(bettertools::memory::SignatureId::BlockSourceIsSolidBlockingBlock));
     getCarriedItem = reinterpret_cast<GetCarriedItemFn>(
@@ -114,8 +124,21 @@ void AimAssistModule::onInit() {
         });
 }
 
+void AimAssistModule::onEnable() {
+    m_nextAttack = std::chrono::steady_clock::now();
+    m_hasTarget = false;
+    m_targetToAttack = nullptr;
+}
+
+void AimAssistModule::onDisable() {
+    m_hasTarget = false;
+    m_targetToAttack = nullptr;
+    m_nextAttack = {};
+}
+
 void AimAssistModule::onLocalPlayerTick(void* playerPtr) {
     m_hasTarget = false;
+    m_targetToAttack = nullptr;
     m_trackedPlayer = playerPtr;
     if (!enabled || !playerPtr) return;
     auto* player = static_cast<Actor*>(playerPtr);
@@ -188,6 +211,8 @@ void AimAssistModule::onLocalPlayerTick(void* playerPtr) {
 
     const Vec3 point = selectedPoint;
     m_previousTarget = target;
+    m_targetToAttack = target;
+    m_targetPoint = point;
     const float dx = point.x - origin.x, dy = point.y - origin.y, dz = point.z - origin.z;
     const float desiredYaw = std::atan2(-dx, dz) * kDegrees;
     const float desiredPitch = -std::atan2(dy, std::sqrt(dx*dx + dz*dz)) * kDegrees;
@@ -197,9 +222,32 @@ void AimAssistModule::onLocalPlayerTick(void* playerPtr) {
 }
 
 void AimAssistModule::onClientUpdate(void* playerPtr) {
-    if (!enabled || !m_hasTarget || !playerPtr || playerPtr != m_trackedPlayer || !applyTurnDelta) return;
+    if (!enabled || !m_hasTarget || !playerPtr || playerPtr != m_trackedPlayer) return;
     const Vec2 current = static_cast<Actor*>(playerPtr)->rotation();
     if (!std::isfinite(current.x) || !std::isfinite(current.y)) return;
+
+    if (autoAttack && gameModeAttack && m_targetToAttack) {
+        const float yawError = wrapDegrees(m_desiredYaw - current.y);
+        const float pitchError = m_desiredPitch - current.x;
+        // Wait until aim assist has brought the camera close to the selected
+        // target before swinging; the target still passes the configured FOV,
+        // range, target filters, and visibility check from the selection pass.
+        if (std::hypot(yawError, pitchError) <= 8.0f) {
+            const auto now = std::chrono::steady_clock::now();
+            if (m_nextAttack == std::chrono::steady_clock::time_point{} || now >= m_nextAttack) {
+                const int low = std::clamp(std::min(minCps, maxCps), 1, 30);
+                const int high = std::clamp(std::max(minCps, maxCps), 1, 30);
+                const int cps = std::uniform_int_distribution<int>(low, high)(attackRng());
+                m_nextAttack = now + std::chrono::milliseconds(std::max(1, 1000 / cps));
+                void* gameMode = bettertools::sdk::field<void*>(
+                    playerPtr, bettertools::sdk::offsets::Player::mGameMode);
+                if (gameMode && reinterpret_cast<std::uintptr_t>(gameMode) >= 0x1000)
+                    gameModeAttack(gameMode, m_targetToAttack, true, &m_targetPoint);
+            }
+        }
+    }
+
+    if (!applyTurnDelta) return;
     const float safeSmoothness = std::isfinite(smoothness)
         ? std::clamp(smoothness, 0.05f, 1.0f) : 0.25f;
     const float safeStrength = std::isfinite(aimStrength) ? std::clamp(aimStrength, 0.05f, 1.0f) : 0.35f;
@@ -229,6 +277,10 @@ void AimAssistModule::loadConfig(const nlohmann::json& j) {
     try { if (j.contains("horizontalAim")) horizontalAim = j["horizontalAim"].get<bool>(); } catch (...) {}
     try { if (j.contains("verticalAim")) verticalAim = j["verticalAim"].get<bool>(); } catch (...) {}
     try { if (j.contains("weaponOnly")) weaponOnly = j["weaponOnly"].get<bool>(); } catch (...) {}
+    try { if (j.contains("autoAttack")) autoAttack = j["autoAttack"].get<bool>(); } catch (...) {}
+    try { if (j.contains("minCps")) minCps = std::clamp(j["minCps"].get<int>(), 1, 30); } catch (...) {}
+    try { if (j.contains("maxCps")) maxCps = std::clamp(j["maxCps"].get<int>(), 1, 30); } catch (...) {}
+    if (minCps > maxCps) std::swap(minCps, maxCps);
     try { if (j.contains("aimStrength")) aimStrength = std::clamp(j["aimStrength"].get<float>(), 0.05f, 1.0f); } catch (...) {}
     targetMode = parseRadio(j, "targetMode", targetMode, 2);
     aimPoint = parseRadio(j, "aimPoint", aimPoint, 3);
@@ -246,6 +298,9 @@ void AimAssistModule::saveConfig(nlohmann::json& j) {
     j["horizontalAim"] = horizontalAim;
     j["verticalAim"] = verticalAim;
     j["weaponOnly"] = weaponOnly;
+    j["autoAttack"] = autoAttack;
+    j["minCps"] = std::clamp(std::min(minCps, maxCps), 1, 30);
+    j["maxCps"] = std::clamp(std::max(minCps, maxCps), 1, 30);
     j["targetMode"] = radioValue(std::clamp(targetMode, 0, 2), {"Players", "Mobs", "Both"});
     j["aimPoint"] = radioValue(std::clamp(aimPoint, 0, 3), {"Head", "Chest", "Center", "Nearest Point"});
     j["targetSelection"] = radioValue(std::clamp(targetSelection, 0, 2), {"Closest", "Crosshair", "Priority"});
