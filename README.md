@@ -27,13 +27,15 @@ The same package also appears in LeviLauncher's **Resource Hub → LeviMC**.
 
 ## Modules
 
-BetterTools ships 11 modules, all configurable at runtime with persistent settings:
+BetterTools ships 12 modules, all configurable at runtime with persistent settings:
 
 **Visual:** Block Outline, Hitbox, HitRange, Damage Circle, Jump Circle, Wings
 
 **HUD:** ArmorHUD, Crosshair, Inventory HUD
 
 **Misc:** HitSound, Command Hotkey
+
+**Player:** Air Swing
 
 **Block Outline** highlights the block under your crosshair with configurable volumetric 3D edge rails and a selected-face fill. Customize the colors, rail thickness, slight expansion, opacity, and optional rainbow or pulse animation. It only changes the visual indicator.
 
@@ -50,6 +52,8 @@ BetterTools ships 11 modules, all configurable at runtime with persistent settin
 **Crosshair** replaces the vanilla crosshair with styles such as Cross, Dot, Circle, and Brackets, each with color options.
 
 **HitSound** plays a custom sound when you land a hit; **Command Hotkey** adds touch buttons that run chat commands.
+
+**Air Swing** swings your arm when you press attack and the press hits nothing — vanilla Bedrock only swings on a connected hit, so whiffs leave the arm still. The module waits a short configurable window (default 80 ms, 0–200) so a real entity attack, block break, or item use keeps its own vanilla swing without a double animation; taps on containers and chat are ignored.
 
 ## System Requirements
 

@@ -1,0 +1,78 @@
+#pragma once
+
+#include "../Module.hpp"
+#include <atomic>
+#include <cstdint>
+
+namespace bettertools::sdk { class Player; }
+
+// Air Swing
+//
+// Vanilla Bedrock only swings the arm when the attack press actually does
+// something — it connects with an entity, starts mining a block, or uses an
+// item. Pressing attack at nothing (a whiff) leaves the arm still, which
+// looks stiff when you keep tapping at the air between hits.
+//
+// This module watches the attack press (left mouse button, including the
+// touch attack button), gives the game a short window to turn that press
+// into a real interaction, and calls the game's own swing function with
+// SwingSource::Attack only when nothing happened — so a connected hit or a
+// block break keeps its vanilla swing and never gets a double animation.
+//
+// The swing runs through the game's LocalPlayerSwing signature, the same
+// one the game itself uses, so the animation, timing, and first/third-person
+// view behave exactly like a native swing. Screen taps (containers, chat)
+// are ignored, and every press only ever produces at most one added swing.
+class AirSwingModule final : public Module {
+public:
+    AirSwingModule();
+    ~AirSwingModule() override;
+
+    void onInit() override;
+    void onEnable() override;
+    void onDisable() override;
+    bool onMouseEvent(int button, bool isDown) override;
+    void loadConfig(const nlohmann::json& j) override;
+    void saveConfig(nlohmann::json& j) override;
+
+    // SwingSource::Attack — the source the game uses for a plain attack.
+    static constexpr std::uint8_t kAttackSwingSource = 4;
+
+    // Called from the mouse callback when the attack button goes down.
+    void onPress(std::int64_t nowNs);
+
+    // Called when the press turned out to be a real interaction (entity
+    // attack, block break start, item-as-attack): the game swings on its
+    // own, so the pending whiff swing is dropped.
+    void onInteracted();
+
+    // Screen open/close tracking so taps on containers or chat never swing.
+    void onScreen(bool opened);
+
+    // Called on every local-player tick; decides whether the pending press
+    // aged into a whiff and fires the swing on the game thread.
+    void onTick(bettertools::sdk::Player* player, std::int64_t nowNs);
+
+    static AirSwingModule* instance();
+
+    // Milliseconds to wait for a real interaction before counting the press
+    // as a miss. 0 swings on the next tick without waiting. Exposed in the
+    // launcher menu as an int slider (0-200).
+    int delayMs = 80;
+
+private:
+    static AirSwingModule* s_instance;
+
+    void clearPending();
+
+    // Press timestamp in steady-clock nanoseconds; 0 = no press pending.
+    std::atomic<std::int64_t> m_pressAtNs{0};
+    // Set when the pending press produced a real game interaction.
+    std::atomic<bool> m_interacted{false};
+    // Open container/chat screens; taps there are not attack presses.
+    std::atomic<int> m_screenDepth{0};
+
+    // bool swing(void* player, uint8_t source, bool offhand)
+    using SwingFn = bool (*)(void*, std::uint8_t, bool);
+    SwingFn m_swing = nullptr;
+};

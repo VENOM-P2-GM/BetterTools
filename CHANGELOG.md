@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Air Swing** module: swings the arm when an attack press hits nothing (a whiff), which vanilla Bedrock skips. A short configurable window (default 80 ms) lets a real entity attack, block break, or item use keep its own swing without a double animation; container and chat taps are ignored. Uses the game's own `LocalPlayerSwing` path with `SwingSource::Attack`.
+
 ## [1.5.11] - 2026-12-15
 
 ### Changed

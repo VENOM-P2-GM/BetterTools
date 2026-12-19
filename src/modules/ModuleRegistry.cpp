@@ -7,6 +7,7 @@
 #include "visual/blockoutline.hpp"
 #include "misc/hitsound.hpp"
 #include "misc/commandhotkey.hpp"
+#include "player/airswing.hpp"
 #include "visual/wings.hpp"
 #include "visual/jumpcircle.hpp"
 #include "visual/damagecircle.hpp"
@@ -66,6 +67,7 @@ void registerAllModules() {
     registry.emplace<BlockOutlineModule>();
     registry.emplace<HitSoundModule>();
     registry.emplace<CommandHotkeyModule>();
+    registry.emplace<AirSwingModule>();
     registry.emplace<WingsModule>();
     registry.emplace<JumpCircleModule>();
     registry.emplace<DamageCircleModule>();
