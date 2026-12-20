@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Air Swing** module: swings the arm when an attack press hits nothing (a whiff), which vanilla Bedrock skips. A short configurable window (default 80 ms) lets a real entity attack, block break, or item use keep its own swing without a double animation; container and chat taps are ignored. Works with mouse clicks and with touch taps (touch never produces mouse events on a phone): camera drags, hotbar taps, and taps that press a HUD control are filtered out. Uses the game's own `LocalPlayerSwing` path with `SwingSource::Attack`.
+- **Air Swing** module: swings the arm when an attack press hits nothing (a whiff), which vanilla Bedrock skips. A short configurable window (default 80 ms) lets a real entity attack, block break, or item use keep its own swing without a double animation; container and chat taps are ignored. Works with mouse clicks and with the on-screen attack button (hooked at the launcher's synthetic primary-button call). World taps do not swing unless the optional **Air Tap** toggle is enabled (camera drags, hotbar taps, and HUD-control taps stay filtered). Uses the game's own `LocalPlayerSwing` path with `SwingSource::Attack`.
 
 ## [1.5.11] - 2026-12-15
 

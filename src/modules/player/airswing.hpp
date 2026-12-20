@@ -11,17 +11,20 @@
 // item. Pressing attack at nothing (a whiff) leaves the arm still, which
 // looks stiff when you keep tapping at the air between hits.
 //
-// This module watches the attack press — a mouse left-click, a touch tap on
-// the world or the attack button (touch never produces mouse events on a
-// phone) — gives the game a short window to turn that press into a real
-// interaction, and calls the game's own swing function with
+// This module watches the attack press — a mouse left-click, or the
+// on-screen attack button, whose touch lives in its own overlay window and
+// never reaches dispatchTouchEvent: the launcher converts that press into a
+// synthetic primary mouse button inside libinbuiltmods.so, which this
+// module hooks — gives the game a short window to turn that press into a
+// real interaction, and calls the game's own swing function with
 // SwingSource::Attack only when nothing happened — so a connected hit or a
 // block break keeps its vanilla swing and never gets a double animation.
 //
-// Touch taps are classified before the game sees them: camera drags and
-// taps that pressed a HUD control (jump / dpad / sneak / sprint — detected
-// by move-input flags changing while the finger was down) or landed on the
-// hotbar are ignored, so only a genuine attack press swings.
+// World taps do NOT swing by default. The optional "Air Tap" toggle arms
+// the same logic for classified touch taps: camera drags and taps that
+// pressed a HUD control (jump / dpad / sneak / sprint — detected by
+// move-input flags changing while the finger was down) or landed on the
+// hotbar are still ignored.
 //
 // The swing runs through the game's LocalPlayerSwing signature, the same
 // one the game itself uses, so the animation, timing, and first/third-person
@@ -66,6 +69,10 @@ public:
     // as a miss. 0 swings on the next render frame without waiting. Exposed
     // in the launcher menu as an int slider (0-200).
     int delayMs = 80;
+
+    // Also treat classified taps on the world as an attack press (default
+    // off: touching the world to look around must not swing the arm).
+    bool airTap = false;
 
 private:
     static AirSwingModule* s_instance;

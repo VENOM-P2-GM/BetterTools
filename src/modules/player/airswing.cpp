@@ -1,5 +1,7 @@
 #include "airswing.hpp"
 
+#include "core/memory/Hooks.hpp"
+
 #include <bettertools/events/EventBus.hpp>
 #include <bettertools/events/GameModeActionEvent.hpp>
 #include <bettertools/events/ScreenStateEvent.hpp>
@@ -12,6 +14,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <dlfcn.h>
+#include <jni.h>
 
 AirSwingModule* AirSwingModule::s_instance = nullptr;
 
@@ -21,6 +25,44 @@ std::int64_t nowNs() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
                std::chrono::steady_clock::now().time_since_epoch())
         .count();
+}
+
+// --- on-screen attack button --------------------------------------------
+// The attack button is an overlay window of its own, so its touch never
+// reaches MinecraftActivity.dispatchTouchEvent. The launcher turns the
+// press into PojavControlsMod.nativeSendMouseButton(BUTTON_PRIMARY, ...)
+// inside libinbuiltmods.so — hook that JNI export so a button press arms
+// the same whiff logic as a mouse click. The library is loaded lazily with
+// the mod, so resolution is retried from onFrame until it appears.
+using SendMouseButtonFn = void (*)(JNIEnv*, jclass, jint, jboolean);
+SendMouseButtonFn g_origSendMouseButton = nullptr;
+
+void attackButtonDetour(JNIEnv* env, jclass cls, jint button, jboolean down) {
+    if (g_origSendMouseButton) g_origSendMouseButton(env, cls, button, down);
+    // MotionEvent.BUTTON_PRIMARY — the left/attack button; other buttons
+    // (right/middle click emulation) must not swing.
+    if (button == 1 && down) {
+        auto* self = AirSwingModule::instance();
+        if (self && self->enabled) self->onPress(nowNs());
+    }
+}
+
+void tryHookAttackButton() {
+    if (g_origSendMouseButton) return;
+    // RTLD_NOLOAD only: the library must already be initialized by the
+    // launcher; loading it early would run its static initializers out of
+    // order. Absent until the PojavControls mod initializes — retried.
+    void* handle = dlopen("libinbuiltmods.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!handle) return;
+    void* target = dlsym(
+        handle,
+        "Java_org_levimc_launcher_core_mods_inbuilt_nativemod_"
+        "PojavControlsMod_nativeSendMouseButton");
+    if (target) {
+        bettertools::hooks::install(target, reinterpret_cast<void*>(attackButtonDetour),
+                                    reinterpret_cast<void**>(&g_origSendMouseButton));
+    }
+    dlclose(handle);
 }
 
 // Android MotionEvent actions, passed through untouched by the launcher.
@@ -121,6 +163,7 @@ void AirSwingModule::onInit() {
     // The swing itself runs on the game thread at the end of a render frame
     // (Module::onFrame), ordered after the game processed that frame's
     // input, so delay 0 costs at most one frame instead of one 20 Hz tick.
+    tryHookAttackButton();
 }
 
 void AirSwingModule::onEnable() {
@@ -133,6 +176,13 @@ void AirSwingModule::onDisable() {
 
 void AirSwingModule::onFrame() {
     if (!enabled) return;
+    // The attack-button hook needs libinbuiltmods.so, which the launcher
+    // loads lazily with the PojavControls mod — keep trying until it is up.
+    static int retryCounter = 0;
+    if (!g_origSendMouseButton && ++retryCounter >= 60) {
+        retryCounter = 0;
+        tryHookAttackButton();
+    }
     onTick(nowNs());
 }
 
@@ -145,9 +195,9 @@ bool AirSwingModule::onMouseEvent(int button, bool isDown) {
 }
 
 bool AirSwingModule::onTouchEvent(int action, int pointerId, float x, float y) {
-    // On a phone the attack press arrives here, never as a mouse event:
-    // MinecraftActivity only feeds onMouse from hardware key/mouse sources.
-    if (!enabled) return false;
+    // World taps are not attack presses by default (see airTap); the
+    // on-screen attack button is handled by the synthetic-mouse hook.
+    if (!enabled || !airTap) return false;
 
     auto findSlot = [this](int id) -> TouchTrack* {
         for (auto& track : m_touch)
@@ -288,9 +338,13 @@ void AirSwingModule::loadConfig(const nlohmann::json& j) {
     if (j.contains("delayMs") && j["delayMs"].is_number_integer()) {
         delayMs = std::clamp(j["delayMs"].get<int>(), 0, 200);
     }
+    if (j.contains("airTap") && j["airTap"].is_boolean()) {
+        airTap = j["airTap"].get<bool>();
+    }
 }
 
 void AirSwingModule::saveConfig(nlohmann::json& j) {
     Module::saveConfig(j);
     j["delayMs"] = delayMs;
+    j["airTap"] = airTap;
 }
