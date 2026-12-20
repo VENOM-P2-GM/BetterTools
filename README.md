@@ -53,7 +53,7 @@ BetterTools ships 12 modules, all configurable at runtime with persistent settin
 
 **HitSound** plays a custom sound when you land a hit; **Command Hotkey** adds touch buttons that run chat commands.
 
-**Air Swing** swings your arm when you press attack and the press hits nothing — vanilla Bedrock only swings on a connected hit, so whiffs leave the arm still. The module waits a short configurable window (default 80 ms, 0–200) so a real entity attack, block break, or item use keeps its own vanilla swing without a double animation; taps on containers and chat are ignored.
+**Air Swing** swings your arm when you press attack and the press hits nothing — vanilla Bedrock only swings on a connected hit, so whiffs leave the arm still. The module waits a short configurable window (default 80 ms, 0–200) so a real entity attack, block break, or item use keeps its own vanilla swing without a double animation; taps on containers and chat are ignored. Both mouse clicks and touch taps are recognized — camera drags, hotbar taps, and taps on HUD controls (jump/dpad/sneak/sprint) don't count as attack presses.
 
 ## System Requirements
 

@@ -107,6 +107,14 @@ void Runtime::wireEvents() {
     pl::input::registerKeyCallback([](const pl::input::KeyEvent& input) {
         return ModuleRegistry::get().onKeyEvent(input.keyCode, input.isKeyDown);
     });
+    // Touch taps never produce MouseEvent on a phone — the launcher only
+    // feeds onMouse from hardware keys/sources — so modules that react to
+    // "press attack" must see the raw touch stream. Always return false:
+    // consuming here would blind the game and the launcher overlays.
+    pl::input::registerTouchCallback([](const pl::input::TouchEvent& touch) {
+        ModuleRegistry::get().onTouchEvent(touch.action, touch.pointerId, touch.x, touch.y);
+        return false;
+    });
 }
 
 bool Runtime::install() {

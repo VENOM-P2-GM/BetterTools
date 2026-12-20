@@ -48,6 +48,12 @@ bool ModuleRegistry::onKeyEvent(int key, bool isDown) {
     return consumed;
 }
 
+bool ModuleRegistry::onTouchEvent(int action, int pointerId, float x, float y) {
+    bool consumed = false;
+    for (auto* module : mView) if (module->onTouchEvent(action, pointerId, x, y)) consumed = true;
+    return consumed;
+}
+
 void ModuleRegistry::setKeybindBlocked(bool blocked) {
     mKeybindBlocked = blocked;
 }

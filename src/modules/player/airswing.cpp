@@ -5,10 +5,14 @@
 #include <bettertools/events/LocalPlayerTickEvent.hpp>
 #include <bettertools/events/ScreenStateEvent.hpp>
 #include <bettertools/memory/Signatures.hpp>
+#include <bettertools/sdk/client/ClientInstance.hpp>
+#include <bettertools/sdk/input/MoveInput.hpp>
 #include <bettertools/sdk/world/Actor.hpp>
+#include <pl/ModMenu.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 
 AirSwingModule* AirSwingModule::s_instance = nullptr;
 
@@ -18,6 +22,55 @@ std::int64_t nowNs() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
                std::chrono::steady_clock::now().time_since_epoch())
         .count();
+}
+
+// Android MotionEvent actions, passed through untouched by the launcher.
+constexpr int kActionDown = 0;
+constexpr int kActionUp = 1;
+constexpr int kActionMove = 2;
+constexpr int kActionCancel = 3;
+constexpr int kActionPointerDown = 5;
+constexpr int kActionPointerUp = 6;
+
+// A tap is a press that stayed inside a small circle for a short time;
+// anything longer or farther is a camera drag or a held control.
+constexpr std::int64_t kTapMaxNs = 400'000'000;  // 400 ms
+constexpr float kTapMaxDriftPx = 30.f;
+// The hotbar sits in the bottom-center strip of the screen; taps there
+// switch items and must not swing. (Relative to the HUD surface size.)
+constexpr float kHotbarTop = 0.84f;
+constexpr float kHotbarLeft = 0.15f;
+constexpr float kHotbarRight = 0.85f;
+
+// Move-input bits a HUD control can change while a finger is down: sneak,
+// jump, sprint, the four dpad directions, their press/release edges, and
+// the two analog-vector bits packed by snapshotMoveFlags(). Diffing only
+// these bits keeps unrelated raw-input churn from swallowing taps.
+constexpr std::uint32_t kControlFlagMask =
+    (1u << 0)   // SneakDown
+    | (1u << 7)  // JumpDown
+    | (1u << 8)  // SprintDown
+    | (1u << 13) | (1u << 14) | (1u << 15) | (1u << 16)  // Up/Down/Left/Right
+    | (1u << 23)  // SneakInputWasPressed
+    | (1u << 25)  // JumpInputWasPressed
+    | (1u << 26)  // JumpInputCurrentlyDown
+    | (1u << 27) | (1u << 28);  // analog move vector (x/y), packed below
+
+// Snapshot of the raw move-input state before the game processes the current
+// touch. Read on the UI thread; plain loads of game memory, no locks.
+std::uint32_t snapshotMoveFlags() {
+    namespace sdk = bettertools::sdk;
+    auto* instance = sdk::ClientInstance::current();
+    if (!instance) return 0;
+    auto* player = instance->localPlayer();
+    if (!player) return 0;
+    auto* move = sdk::moveInputComponent(player);
+    if (!move) return 0;
+    const auto& raw = move->mRawInputState;
+    std::uint32_t snap = raw.mFlagValues.value;
+    if (std::fabs(raw.mAnalogMoveVector.x) > 0.01f) snap |= 1u << 27;
+    if (std::fabs(raw.mAnalogMoveVector.y) > 0.01f) snap |= 1u << 28;
+    return snap;
 }
 
 }  // namespace
@@ -88,6 +141,85 @@ bool AirSwingModule::onMouseEvent(int button, bool isDown) {
     // the convention the launcher input bridge already uses.
     if (!enabled || button != 1 || !isDown) return false;
     onPress(nowNs());
+    return false;
+}
+
+bool AirSwingModule::onTouchEvent(int action, int pointerId, float x, float y) {
+    // On a phone the attack press arrives here, never as a mouse event:
+    // MinecraftActivity only feeds onMouse from hardware key/mouse sources.
+    if (!enabled) return false;
+
+    auto findSlot = [this](int id) -> TouchTrack* {
+        for (auto& track : m_touch)
+            if (track.active && track.pointerId == id) return &track;
+        return nullptr;
+    };
+
+    if (action == kActionDown || action == kActionPointerDown) {
+        TouchTrack* slot = findSlot(pointerId);
+        if (!slot) {
+            for (auto& track : m_touch) {
+                if (!track.active) {
+                    slot = &track;
+                    break;
+                }
+            }
+        }
+        if (!slot) return false;
+        slot->active = true;
+        slot->pointerId = pointerId;
+        slot->startX = slot->lastX = x;
+        slot->startY = slot->lastY = y;
+        slot->startNs = nowNs();
+        // Taken before the game sees this finger, so it reflects only the
+        // other fingers currently held (e.g. walking on the dpad).
+        slot->flagsAtDown = snapshotMoveFlags();
+        return false;
+    }
+
+    if (action == kActionMove) {
+        if (auto* slot = findSlot(pointerId)) {
+            slot->lastX = x;
+            slot->lastY = y;
+        }
+        return false;
+    }
+
+    if (action == kActionCancel) {
+        if (auto* slot = findSlot(pointerId)) *slot = TouchTrack{};
+        return false;
+    }
+
+    if (action == kActionUp || action == kActionPointerUp) {
+        TouchTrack* slot = findSlot(pointerId);
+        if (!slot) return false;
+        const TouchTrack tap = *slot;
+        *slot = TouchTrack{};
+
+        const auto now = nowNs();
+        const float dx = tap.lastX - tap.startX;
+        const float dy = tap.lastY - tap.startY;
+        if (now - tap.startNs > kTapMaxNs) return false;              // held, not tapped
+        if (dx * dx + dy * dy > kTapMaxDriftPx * kTapMaxDriftPx) return false;  // camera drag
+
+        // If a control bit this finger could own changed while it was down,
+        // the tap pressed a HUD button (jump / dpad / sneak / sprint).
+        // A finger held on the dpad by the *other* hand leaves the flags
+        // unchanged, so walking while tapping the world still swings.
+        if ((snapshotMoveFlags() ^ tap.flagsAtDown) & kControlFlagMask) return false;
+
+        // Bottom-center strip = hotbar: switching items is not an attack.
+        const auto surface = pl::modmenu::getHudSurfaceSize();
+        if (surface.height > 0.f && tap.startY >= surface.height * kHotbarTop &&
+            tap.startX >= surface.width * kHotbarLeft &&
+            tap.startX <= surface.width * kHotbarRight) {
+            return false;
+        }
+
+        onPress(now);
+        return false;
+    }
+
     return false;
 }
 

@@ -13,11 +13,17 @@ namespace bettertools::sdk { class Player; }
 // item. Pressing attack at nothing (a whiff) leaves the arm still, which
 // looks stiff when you keep tapping at the air between hits.
 //
-// This module watches the attack press (left mouse button, including the
-// touch attack button), gives the game a short window to turn that press
-// into a real interaction, and calls the game's own swing function with
+// This module watches the attack press — a mouse left-click, a touch tap on
+// the world or the attack button (touch never produces mouse events on a
+// phone) — gives the game a short window to turn that press into a real
+// interaction, and calls the game's own swing function with
 // SwingSource::Attack only when nothing happened — so a connected hit or a
 // block break keeps its vanilla swing and never gets a double animation.
+//
+// Touch taps are classified before the game sees them: camera drags and
+// taps that pressed a HUD control (jump / dpad / sneak / sprint — detected
+// by move-input flags changing while the finger was down) or landed on the
+// hotbar are ignored, so only a genuine attack press swings.
 //
 // The swing runs through the game's LocalPlayerSwing signature, the same
 // one the game itself uses, so the animation, timing, and first/third-person
@@ -32,6 +38,7 @@ public:
     void onEnable() override;
     void onDisable() override;
     bool onMouseEvent(int button, bool isDown) override;
+    bool onTouchEvent(int action, int pointerId, float x, float y) override;
     void loadConfig(const nlohmann::json& j) override;
     void saveConfig(nlohmann::json& j) override;
 
@@ -71,6 +78,23 @@ private:
     std::atomic<bool> m_interacted{false};
     // Open container/chat screens; taps there are not attack presses.
     std::atomic<int> m_screenDepth{0};
+
+    // Per-finger tap tracking for the touch path. Only touched on the UI
+    // thread (the touch callback), so it needs no synchronization.
+    struct TouchTrack {
+        bool active = false;
+        int pointerId = -1;
+        float startX = 0.f;
+        float startY = 0.f;
+        float lastX = 0.f;
+        float lastY = 0.f;
+        std::int64_t startNs = 0;
+        // Move-input flags as they were before the game processed this
+        // finger's DOWN; a change by UP time means the tap hit a control.
+        std::uint32_t flagsAtDown = 0;
+    };
+    static constexpr int kMaxTrackedTouches = 4;
+    TouchTrack m_touch[kMaxTrackedTouches]{};
 
     // bool swing(void* player, uint8_t source, bool offhand)
     using SwingFn = bool (*)(void*, std::uint8_t, bool);

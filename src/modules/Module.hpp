@@ -26,6 +26,10 @@ public:
     virtual void onFrame()    {}
     virtual bool onMouseEvent(int button, bool isDown) { return false; }
     virtual bool onKeyEvent(int key, bool isDown) { return false; }
+    // Raw Android touch events (MotionEvent action values), delivered on the
+    // UI thread before the game or launcher overlays see them. Must never be
+    // consumed by the receiver — the game needs every touch.
+    virtual bool onTouchEvent(int action, int pointerId, float x, float y) { return false; }
     virtual bool onMenuConfigChanged(std::string_view key, std::string_view value) { return false; }
     virtual bool showInLegacyMenu(std::string_view key) const { return true; }
     virtual void onMenuRegistered() {}
