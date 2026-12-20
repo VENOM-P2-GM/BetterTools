@@ -12,8 +12,10 @@
 #include <pl/ModMenu.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <dlfcn.h>
 #include <jni.h>
 
@@ -34,17 +36,76 @@ std::int64_t nowNs() {
 // inside libinbuiltmods.so — hook that JNI export so a button press arms
 // the same whiff logic as a mouse click. The library is loaded lazily with
 // the mod, so resolution is retried from onFrame until it appears.
+//
+// A world touch can reach the same native call: holding a finger on the
+// world for 350 ms makes PointerGesture startHold() emit PRIMARY down.
+// The two are only told apart by the Java call stack — the world path
+// always runs inside PointerGesture / RuntimeSurface frames. The verdict
+// is published so onMouseEvent (which the launcher may also mirror the
+// press into) can follow it instead of arming a second time.
 using SendMouseButtonFn = void (*)(JNIEnv*, jclass, jint, jboolean);
 SendMouseButtonFn g_origSendMouseButton = nullptr;
+std::atomic<std::int64_t> g_originVerdictNs{0};
+std::atomic<bool> g_originIsAttackButton{false};
+
+// True when the Java stack of the current press comes from a control
+// button (RuntimeButton / handleSpecialAction) rather than the world
+// gesture. Fails open to "button": a stack hiccup must never break the
+// attack button itself.
+bool pressCameFromAttackButton(JNIEnv* env) {
+    if (!env) return true;
+    if (env->PushLocalFrame(32) != 0) return true;
+    bool fromButton = true;
+    do {
+        jclass threadCls = env->FindClass("java/lang/Thread");
+        if (!threadCls) { env->ExceptionClear(); break; }
+        jmethodID current = env->GetStaticMethodID(threadCls, "currentThread", "()Ljava/lang/Thread;");
+        jmethodID getStack =
+            env->GetMethodID(threadCls, "getStackTrace", "()[Ljava/lang/StackTraceElement;");
+        if (!current || !getStack) { env->ExceptionClear(); break; }
+        jobject thread = env->CallStaticObjectMethod(threadCls, current);
+        auto stack = reinterpret_cast<jobjectArray>(env->CallObjectMethod(thread, getStack));
+        if (env->ExceptionCheck() || !stack) { env->ExceptionClear(); break; }
+        jclass steCls = env->FindClass("java/lang/StackTraceElement");
+        jmethodID getClassName = steCls ? env->GetMethodID(steCls, "getClassName", "()Ljava/lang/String;")
+                                        : nullptr;
+        if (!getClassName) { env->ExceptionClear(); break; }
+        const jsize n = env->GetArrayLength(stack);
+        for (jsize i = 0; i < n; ++i) {
+            jobject element = env->GetObjectArrayElement(stack, i);
+            if (!element) continue;
+            auto name = reinterpret_cast<jstring>(env->CallObjectMethod(element, getClassName));
+            if (name) {
+                const char* cls = env->GetStringUTFChars(name, nullptr);
+                if (cls) {
+                    // World touches: PointerGesture.startHold()/up() or the
+                    // RuntimeSurface that owns the gesture.
+                    if (std::strstr(cls, "PointerGesture") ||
+                        std::strstr(cls, "RuntimeSurface")) {
+                        fromButton = false;
+                    }
+                    env->ReleaseStringUTFChars(name, cls);
+                }
+            }
+            env->DeleteLocalRef(element);
+            if (!fromButton) break;
+        }
+    } while (false);
+    env->PopLocalFrame(nullptr);
+    return fromButton;
+}
 
 void attackButtonDetour(JNIEnv* env, jclass cls, jint button, jboolean down) {
     if (g_origSendMouseButton) g_origSendMouseButton(env, cls, button, down);
     // MotionEvent.BUTTON_PRIMARY — the left/attack button; other buttons
     // (right/middle click emulation) must not swing.
-    if (button == 1 && down) {
-        auto* self = AirSwingModule::instance();
-        if (self && self->enabled) self->onPress(nowNs());
-    }
+    if (button != 1 || !down) return;
+    const bool fromButton = pressCameFromAttackButton(env);
+    g_originIsAttackButton.store(fromButton, std::memory_order_relaxed);
+    g_originVerdictNs.store(nowNs(), std::memory_order_release);
+    if (!fromButton) return;  // world hold — vanilla gets its press, no whiff swing
+    auto* self = AirSwingModule::instance();
+    if (self && self->enabled) self->onPress(nowNs());
 }
 
 void tryHookAttackButton() {
@@ -190,6 +251,11 @@ bool AirSwingModule::onMouseEvent(int button, bool isDown) {
     // Button 1 is the attack button (left click / touch attack), matching
     // the convention the launcher input bridge already uses.
     if (!enabled || button != 1 || !isDown) return false;
+    // The launcher may mirror the same press into a mouse event. When a
+    // fresh stack-checked verdict exists it already decided — button: armed
+    // by the hook, world gesture: deliberately ignored — so don't arm again.
+    const auto verdictAt = g_originVerdictNs.load(std::memory_order_acquire);
+    if (verdictAt != 0 && nowNs() - verdictAt < 100'000'000) return false;
     onPress(nowNs());
     return false;
 }
