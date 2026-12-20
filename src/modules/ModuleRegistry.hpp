@@ -43,6 +43,7 @@ public:
     void onFrame();
     bool onMouseEvent(int button, bool isDown);
     bool onKeyEvent(int key, bool isDown);
+    bool onTouchEvent(int action, int pointerId, float x, float y);
     void setKeybindBlocked(bool blocked);
     bool keybindBlocked() const;
 
