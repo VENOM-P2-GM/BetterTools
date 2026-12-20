@@ -26,6 +26,14 @@
 // move-input flags changing while the finger was down) or landed on the
 // hotbar are still ignored.
 //
+// A finger held on the world for 350 ms makes the launcher's own
+// PointerGesture emit a primary mouse press (its hold-to-attack), which
+// the game accepts as an attack and swings on its own — module or not;
+// MENU-mode taps emit one too. While this module is enabled the
+// attack-button hook holds every world-origin primary press (and its
+// release) back, so the world never attacks: only the on-screen attack
+// button does. Raw touch still drives menus and blocks exactly as before.
+//
 // The swing runs through the game's LocalPlayerSwing signature, the same
 // one the game itself uses, so the animation, timing, and first/third-person
 // view behave exactly like a native swing. Screen taps (containers, chat)

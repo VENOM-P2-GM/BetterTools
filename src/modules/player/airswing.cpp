@@ -15,9 +15,12 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
 #include <jni.h>
+#include <string>
+#include <vector>
 
 AirSwingModule* AirSwingModule::s_instance = nullptr;
 
@@ -47,6 +50,22 @@ using SendMouseButtonFn = void (*)(JNIEnv*, jclass, jint, jboolean);
 SendMouseButtonFn g_origSendMouseButton = nullptr;
 std::atomic<std::int64_t> g_originVerdictNs{0};
 std::atomic<bool> g_originIsAttackButton{false};
+
+// Diagnostic counters, surfaced as an on-screen line while the module is
+// enabled (see onFrame) so a test recording shows where each press came
+// from: btn = armed by the attack button, wrld = world press held back,
+// mouse = armed from a mirrored mouse event, tap = armed by Air Tap.
+std::atomic<unsigned> g_diagBtnArm{0};
+std::atomic<unsigned> g_diagWorldSkip{0};
+std::atomic<unsigned> g_diagMouseArm{0};
+std::atomic<unsigned> g_diagTapArm{0};
+std::atomic<int> g_diagLast{0};  // 0 none, 1 btn, 2 world, 3 mouse, 4 tap
+
+// A world-origin primary press that was held back (its release must be
+// held back too, so the game never sees a dangling release; a press that
+// started while the module was off keeps its flag clear and the release
+// passes through).
+std::atomic<bool> g_worldHeldBack{false};
 
 // True when the Java stack of the current press comes from a control
 // button (RuntimeButton / handleSpecialAction) rather than the world
@@ -96,16 +115,57 @@ bool pressCameFromAttackButton(JNIEnv* env) {
 }
 
 void attackButtonDetour(JNIEnv* env, jclass cls, jint button, jboolean down) {
-    if (g_origSendMouseButton) g_origSendMouseButton(env, cls, button, down);
     // MotionEvent.BUTTON_PRIMARY — the left/attack button; other buttons
-    // (right/middle click emulation) must not swing.
-    if (button != 1 || !down) return;
-    const bool fromButton = pressCameFromAttackButton(env);
-    g_originIsAttackButton.store(fromButton, std::memory_order_relaxed);
-    g_originVerdictNs.store(nowNs(), std::memory_order_release);
-    if (!fromButton) return;  // world hold — vanilla gets its press, no whiff swing
+    // (right/middle click emulation) pass through untouched.
+    if (button != 1) {
+        if (g_origSendMouseButton) g_origSendMouseButton(env, cls, button, down);
+        return;
+    }
+
     auto* self = AirSwingModule::instance();
-    if (self && self->enabled) self->onPress(nowNs());
+    const bool enabled = self && self->enabled;
+    auto forward = [=](jboolean d) {
+        if (g_origSendMouseButton) g_origSendMouseButton(env, cls, 1, d);
+    };
+
+    if (!enabled) {
+        // Module off: stock launcher behaviour, nothing held back.
+        g_worldHeldBack.store(false, std::memory_order_relaxed);
+        forward(down);
+        return;
+    }
+
+    if (down) {
+        const bool fromButton = pressCameFromAttackButton(env);
+        g_originIsAttackButton.store(fromButton, std::memory_order_relaxed);
+        g_originVerdictNs.store(nowNs(), std::memory_order_release);
+        if (fromButton) {
+            g_diagBtnArm.fetch_add(1, std::memory_order_relaxed);
+            g_diagLast.store(1, std::memory_order_relaxed);
+            forward(true);
+            self->onPress(nowNs());
+            return;
+        }
+        // World press (PointerGesture hold-to-attack, MENU-mode tap):
+        // held back — the game must not attack, and therefore must not
+        // swing, from a finger anywhere except the attack button.
+        g_worldHeldBack.store(true, std::memory_order_relaxed);
+        g_diagWorldSkip.fetch_add(1, std::memory_order_relaxed);
+        g_diagLast.store(2, std::memory_order_relaxed);
+        return;
+    }
+
+    // ---- release ----
+    // The attack button's own release always passes; it shares no state
+    // with a world press, so the two can interleave safely.
+    if (pressCameFromAttackButton(env)) {
+        forward(false);
+        return;
+    }
+    // World release: drop it iff its press was held back (otherwise the
+    // press went out while the module was off and still needs its lift).
+    if (g_worldHeldBack.exchange(false, std::memory_order_acq_rel)) return;
+    forward(false);
 }
 
 void tryHookAttackButton() {
@@ -233,6 +293,8 @@ void AirSwingModule::onEnable() {
 
 void AirSwingModule::onDisable() {
     clearPending();
+    // onFrame stops with the module — clear the diagnostics line here.
+    pl::modmenu::submitDrawCommands(moduleId, std::vector<pl::modmenu::DrawCommand>{});
 }
 
 void AirSwingModule::onFrame() {
@@ -245,6 +307,35 @@ void AirSwingModule::onFrame() {
         tryHookAttackButton();
     }
     onTick(nowNs());
+
+    // Temporary diagnostics line: where each press came from, so a test
+    // recording can tell an attack-button swing from anything else.
+    static const char* const kLastNames[] = {"-", "BTN", "WLD", "MOUSE", "TAP"};
+    const int last = g_diagLast.load(std::memory_order_relaxed);
+    char hud[192];
+    std::snprintf(hud, sizeof hud, "AS hook:%s btn:%u wrld:%u mouse:%u tap:%u last:%s",
+                  g_origSendMouseButton ? "Y" : "N",
+                  g_diagBtnArm.load(std::memory_order_relaxed),
+                  g_diagWorldSkip.load(std::memory_order_relaxed),
+                  g_diagMouseArm.load(std::memory_order_relaxed),
+                  g_diagTapArm.load(std::memory_order_relaxed),
+                  (last >= 1 && last <= 4) ? kLastNames[last] : "-");
+    static std::string lastHud;
+    if (lastHud != hud) {
+        lastHud = hud;
+        const auto surface = pl::modmenu::getHudSurfaceSize();
+        pl::modmenu::DrawCommand text{};
+        text.type = pl::modmenu::DrawCommandType::Text;
+        text.x = surface.width > 0.f ? surface.width * 0.26f : 240.f;
+        text.y = surface.height > 0.f ? surface.height * 0.30f : 320.f;
+        text.w = -1.f;
+        text.size = 26.f;
+        text.color = 0xFFFFE040u;
+        text.text = hud;
+        std::vector<pl::modmenu::DrawCommand> cmds;
+        cmds.push_back(std::move(text));
+        pl::modmenu::submitDrawCommands(moduleId, cmds);
+    }
 }
 
 bool AirSwingModule::onMouseEvent(int button, bool isDown) {
@@ -256,6 +347,8 @@ bool AirSwingModule::onMouseEvent(int button, bool isDown) {
     // by the hook, world gesture: deliberately ignored — so don't arm again.
     const auto verdictAt = g_originVerdictNs.load(std::memory_order_acquire);
     if (verdictAt != 0 && nowNs() - verdictAt < 100'000'000) return false;
+    g_diagMouseArm.fetch_add(1, std::memory_order_relaxed);
+    g_diagLast.store(3, std::memory_order_relaxed);
     onPress(nowNs());
     return false;
 }
@@ -332,6 +425,8 @@ bool AirSwingModule::onTouchEvent(int action, int pointerId, float x, float y) {
             return false;
         }
 
+        g_diagTapArm.fetch_add(1, std::memory_order_relaxed);
+        g_diagLast.store(4, std::memory_order_relaxed);
         onPress(now);
         return false;
     }
