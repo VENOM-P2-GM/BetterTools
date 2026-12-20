@@ -4,8 +4,6 @@
 #include <atomic>
 #include <cstdint>
 
-namespace bettertools::sdk { class Player; }
-
 // Air Swing
 //
 // Vanilla Bedrock only swings the arm when the attack press actually does
@@ -37,6 +35,7 @@ public:
     void onInit() override;
     void onEnable() override;
     void onDisable() override;
+    void onFrame() override;
     bool onMouseEvent(int button, bool isDown) override;
     bool onTouchEvent(int action, int pointerId, float x, float y) override;
     void loadConfig(const nlohmann::json& j) override;
@@ -56,15 +55,16 @@ public:
     // Screen open/close tracking so taps on containers or chat never swing.
     void onScreen(bool opened);
 
-    // Called on every local-player tick; decides whether the pending press
-    // aged into a whiff and fires the swing on the game thread.
-    void onTick(bettertools::sdk::Player* player, std::int64_t nowNs);
+    // Decides whether the pending press aged into a whiff and fires the
+    // swing on the game thread. Driven from onFrame (every eglSwapBuffers)
+    // so delay 0 means "the very next frame", not "the next 20 Hz tick".
+    void onTick(std::int64_t nowNs);
 
     static AirSwingModule* instance();
 
     // Milliseconds to wait for a real interaction before counting the press
-    // as a miss. 0 swings on the next tick without waiting. Exposed in the
-    // launcher menu as an int slider (0-200).
+    // as a miss. 0 swings on the next render frame without waiting. Exposed
+    // in the launcher menu as an int slider (0-200).
     int delayMs = 80;
 
 private:

@@ -2,7 +2,6 @@
 
 #include <bettertools/events/EventBus.hpp>
 #include <bettertools/events/GameModeActionEvent.hpp>
-#include <bettertools/events/LocalPlayerTickEvent.hpp>
 #include <bettertools/events/ScreenStateEvent.hpp>
 #include <bettertools/memory/Signatures.hpp>
 #include <bettertools/sdk/client/ClientInstance.hpp>
@@ -119,13 +118,9 @@ void AirSwingModule::onInit() {
         self->onScreen(event.phase == ScreenPhase::Opened);
     });
 
-    // The swing itself runs on the game thread, right after the tick, so it
-    // is ordered with the game's own animation updates.
-    bus().subscribe<LocalPlayerTickEvent>([](auto& event) {
-        auto* self = AirSwingModule::instance();
-        if (!self || !self->enabled) return;
-        self->onTick(event.player, nowNs());
-    });
+    // The swing itself runs on the game thread at the end of a render frame
+    // (Module::onFrame), ordered after the game processed that frame's
+    // input, so delay 0 costs at most one frame instead of one 20 Hz tick.
 }
 
 void AirSwingModule::onEnable() {
@@ -134,6 +129,11 @@ void AirSwingModule::onEnable() {
 
 void AirSwingModule::onDisable() {
     clearPending();
+}
+
+void AirSwingModule::onFrame() {
+    if (!enabled) return;
+    onTick(nowNs());
 }
 
 bool AirSwingModule::onMouseEvent(int button, bool isDown) {
@@ -245,7 +245,7 @@ void AirSwingModule::onScreen(bool opened) {
     if (opened) clearPending();
 }
 
-void AirSwingModule::onTick(bettertools::sdk::Player* player, std::int64_t now) {
+void AirSwingModule::onTick(std::int64_t now) {
     const std::int64_t pressAt = m_pressAtNs.load(std::memory_order_acquire);
     if (pressAt == 0) return;
 
@@ -262,14 +262,18 @@ void AirSwingModule::onTick(bettertools::sdk::Player* player, std::int64_t now) 
     if (now - pressAt < delayNs) return;
 
     // Consume the press so one tap can never produce more than one swing,
-    // even if ticks or presses race.
+    // even if frames or presses race.
     std::int64_t expected = pressAt;
     if (!m_pressAtNs.compare_exchange_strong(expected, 0, std::memory_order_acq_rel)) return;
 
     // Re-check after consuming: an interaction may have landed between the
     // age check and the swap, in which case the game already swung.
     if (m_interacted.load(std::memory_order_acquire)) return;
-    if (!m_swing || !player) return;
+    if (!m_swing) return;
+
+    auto* instance = bettertools::sdk::ClientInstance::current();
+    auto* player = instance ? instance->localPlayer() : nullptr;
+    if (!player) return;  // world gone; the press was consumed, nothing to swing
 
     m_swing(reinterpret_cast<void*>(player), kAttackSwingSource, false);
 }
