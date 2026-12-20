@@ -56,7 +56,7 @@ BetterTools ships 11 modules, all configurable at runtime with persistent settin
 - Android 9 or newer
 - 64-bit ARM device (`arm64-v8a`)
 - [LeviLauncher](https://github.com/LiteLDev/LeviLaunchroid)
-- A Minecraft Bedrock version supported by the BetterTools release you are using
+- A Minecraft Bedrock version supported by the BetterTools release you are using (v1.5.12 is verified against Minecraft Bedrock 1.26.71, `libminecraftpe` build `c49cfa3e`)
 
 ## Development Setup
 
